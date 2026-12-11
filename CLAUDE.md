@@ -13,9 +13,9 @@ C# + WPF(.NET 8). 화면과 뼈대는 유지하고, 카드 모델과 DB 스키�
 ## 기준 문서
 
 - `docs/design.md`가 설계 기준이다. 코드와 문서가 다르면 문서가 맞다. 바꿀 일이 생기면 사용자에게 묻고, 정해지면 문서도 같이 고친다.
-- **DB 스키마의 원본은 `D:\Claude Workspace\WixossArchive\build_db.py`의 CREATE 문이다.** 에디터가 만드는 팩 `.db`는 이것과 똑같아야 한다. 스키마를 바꿔야 하면 먼저 묻는다.
-- 공식 카드 DB: `D:\Claude Workspace\WixossArchive\wixoss.db`. 목록 데이터(클래스·루리그 타입·팀·한정 조건) 후보를 여기서 모은다. 아카이브 폴더는 **읽기 전용**이다.
-- 시뮬레이터 설계: `..\WXCore\docs\core-design.md` (데이터 절).
+- **DB 스키마의 원본은 `..\WXCore\tools\build_db.py`의 CREATE 문이다.** 에디터가 만드는 팩 `.db`는 이것과 똑같아야 한다. 스키마를 바꿔야 하면 먼저 묻는다.
+- 공식 카드 DB: `..\WXCore\wixoss.db`(`build_db.py` 전체 빌드. 아카이브의 `wixoss.db`는 옛 스키마다). 목록 데이터(클래스·루리그 타입·팀·한정 조건) 후보를 여기서 모은다. 아카이브 폴더는 **읽기 전용**이다.
+- 시뮬레이터 설계: `..\WXCore\docs\core-design.md` (데이터 절, 「효과 설명 문자열」 절).
 
 ## 가장 먼저 할 일
 
