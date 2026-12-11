@@ -45,13 +45,14 @@ public sealed class StringSlot : Notifier
     readonly Action<StringSlot> changed;
     string text;
     public int Idx { get; }
-    /// <summary>The ja row of the same idx (official cards), read-only.</summary>
-    public string Ja { get; }
-    public bool HasJa => Ja.Length > 0;
+    string ja;
+    /// <summary>The ja row of the same idx (official cards). Not typed in; only the granted ability extraction fills it.</summary>
+    public string Ja { get => ja; internal set { if (Set(ref ja, value)) Raise(nameof(HasJa)); } }
+    public bool HasJa => ja.Length > 0;
 
     public StringSlot(int idx, string text, string ja, Action<StringSlot> changed)
     {
-        Idx = idx; this.text = text; Ja = ja; this.changed = changed;
+        Idx = idx; this.text = text; this.ja = ja; this.changed = changed;
     }
     public string Text { get => text; set { if (Set(ref text, value ?? "")) changed(this); } }
     internal void SetSilently(string v) => Set(ref text, v, nameof(Text));
@@ -97,6 +98,8 @@ public sealed class EditorModel : Notifier
     public ObservableCollection<FlagOption> Kinds { get; } = new();
     public List<FlagOption> Colors { get; } = new();
     public ObservableCollection<FlagOption> Timings { get; } = new();
+    /// <summary>Format chips from <see cref="CardLists.Formats"/>; bits without a chip are kept as they are.</summary>
+    public ObservableCollection<FlagOption> Formats { get; } = new();
     public ObservableCollection<PrintRow> Prints { get; } = new();
     /// <summary>strings kind 0, by idx. A line removed in the middle stays as an empty slot.</summary>
     public ObservableCollection<StringSlot> AbilityLines { get; } = new();
@@ -111,6 +114,8 @@ public sealed class EditorModel : Notifier
     string classes = "", limitCond = "", team = "";
     string maker = "", tags = "", pack = "", created = "", modified = "";
     bool guard, lifeBurst, strsAuto;
+    /// <summary>How many slots at the front of str the modes took at the last fill (or as read).</summary>
+    int modesInStr;
     string source = Card.Orica;
     CardText ja = new();
     /// <summary>The card as loaded: an emptied cost goes back to its null or "", and list order is kept.</summary>
@@ -131,6 +136,7 @@ public sealed class EditorModel : Notifier
         foreach (var (bit, text) in Card.Colors) Colors.Add(new FlagOption(bit, text, OnColorChanged));
         Colors.Add(new FlagOption(Colorless, "無", OnColorChanged));
         foreach (var t in lists.Timing) AddChip(Timings, t, _ => OnChanged());
+        RefreshFormats();
         Prints.CollectionChanged += (_, _) => { Renumber(); RaiseFormats(); OnChanged(); };
         AbilityLines.CollectionChanged += (_, _) => OnLineChanged(null);
         Load(null);
@@ -203,6 +209,16 @@ public sealed class EditorModel : Notifier
     {
         Raise(nameof(FormatKey));
         Raise(nameof(FormatDiva));
+        foreach (var f in Formats) f.SetSilently((CardFormats & f.Value) != 0);
+    }
+
+    /// <summary>Makes the chips again after data\formats.json changed.</summary>
+    public void RefreshFormats()
+    {
+        Formats.Clear();
+        foreach (var d in Lists.Formats)
+            Formats.Add(new FlagOption(d.Bit, d.Name.Length > 0 ? d.Name : d.Id, f => SetFormat(f.Value, f.IsChecked)));
+        RaiseFormats();
     }
 
     /// <summary>Signi classes and lrig types share the class column; the kind says which one it is.</summary>
@@ -376,6 +392,7 @@ public sealed class EditorModel : Notifier
         for (int i = 0; i < Math.Max(CardDb.MaxStr, ko.Strs.Count); i++)
             StrSlots.Add(new StringSlot(i, At(ko.Strs, i), At(ja.Strs, i), OnStrChanged));
         // Auto only when str is what auto would give, so loading never changes a card.
+        modesInStr = CardDb.ModeCount(Ability, lbText);
         strsAuto = CardText.TrimEnd(ko.Strs).SequenceEqual(AutoStrs());
     }
 
@@ -397,15 +414,45 @@ public sealed class EditorModel : Notifier
         OnChanged();
     }
 
-    /// <summary>build_db.py: the modes of the text, then of the life burst, then the strs that aren't modes.</summary>
+    /// <summary>build_db.py: the modes of the text, then of the life burst, then the strs after the old modes.</summary>
     List<string> AutoStrs() =>
         CardDb.Modes(Ability.Replace("\r\n", "\n")).Concat(CardDb.Modes(lbText.Replace("\r\n", "\n")))
-            .Concat(StrSlots.Select(s => s.Text).Where(t => t.Length > 0 && CardDb.ModeMarks.IndexOf(t[0]) < 0)).ToList();
+            .Concat(StrSlots.Skip(modesInStr).Select(s => s.Text).Where(t => t.Length > 0)).ToList();
 
     void FillModes()
     {
         var list = AutoStrs();
         for (int i = 0; i < StrSlots.Count; i++) StrSlots[i].SetSilently(At(list, i));
+        modesInStr = CardDb.ModeCount(Ability, lbText);
+    }
+
+    /// <summary>
+    /// The granted abilities (「【常】…」 and so on) of the lines and the life burst go to the str slots after the last used
+    /// one, so no idx moves; ones already in str are skipped. An official card gets its ja ones beside them. Returns how many.
+    /// </summary>
+    public int ExtractGranted()
+    {
+        var ko = AbilityLines.Select(l => l.Text).Append(lbText).SelectMany(CardText.GrantedAbilities).Distinct().ToList();
+        var jaList = ja.AllGranted();
+        int next = StrSlots.LastOrDefault(s => s.Text.Length > 0 || s.Ja.Length > 0) is { } last ? last.Idx + 1 : 0;
+        int added = 0;
+        for (int i = 0; i < Math.Max(ko.Count, jaList.Count) && next < StrSlots.Count; i++)
+        {
+            string k = At(ko, i), j = At(jaList, i);
+            if (k.Length > 0 && StrSlots.Any(s => s.Text == k) || j.Length > 0 && StrSlots.Any(s => s.Ja == j)) continue;
+            StrSlots[next].SetSilently(k);
+            if (j.Length > 0)
+            {
+                StrSlots[next].Ja = j;
+                while (ja.Strs.Count <= next) ja.Strs.Add("");
+                ja.Strs[next] = j;
+                ja.ReadLifeBurst = ja.LifeBurst;
+            }
+            next++;
+            added++;
+        }
+        if (added > 0) OnChanged();
+        return added;
     }
 
     /// <summary>A new empty ability line at the end, or null when all <see cref="CardDb.MaxAbility"/> are used.</summary>

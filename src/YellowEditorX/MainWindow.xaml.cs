@@ -76,6 +76,8 @@ public partial class MainWindow : Window
             lists = CardLists.Load(p);
             p = Path.Combine(AppContext.BaseDirectory, "data", "symbols.json");
             SymbolBar.ItemsSource = CardLists.LoadSymbols(p);
+            p = FormatsPath;
+            lists.LoadFormats(p);
             return true;
         }
         catch (Exception ex)
@@ -84,6 +86,8 @@ public partial class MainWindow : Window
             return false;
         }
     }
+
+    static string FormatsPath => Path.Combine(AppContext.BaseDirectory, "data", "formats.json");
 
     #region updates
     // A new version is a GitHub release; the download and the updater script go to a temp folder.
@@ -443,7 +447,8 @@ public partial class MainWindow : Window
     void ApplyFilter()
     {
         var words = FilterBox.Text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        IEnumerable<CardRow> rows = allRows.Where(r => words.All(w => r.SearchText.Contains(w)));
+        bool untranslated = UntranslatedBox.IsChecked == true;
+        IEnumerable<CardRow> rows = allRows.Where(r => (!untranslated || r.IsUntranslated) && words.All(w => r.SearchText.Contains(w)));
         Func<CardRow, object> key = sortKey switch
         {
             "Name" => r => r.Name,
@@ -463,10 +468,11 @@ public partial class MainWindow : Window
             CardList.SelectedItem = same;
         }
         suppressListSelection = false;
-        CountText.Text = words.Length == 0 ? $"카드 {allRows.Count}장" : $"{allRows.Count}장 중 {shownRows.Count}장";
+        CountText.Text = words.Length == 0 && !untranslated ? $"카드 {allRows.Count}장" : $"{allRows.Count}장 중 {shownRows.Count}장";
     }
 
     void FilterBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    void Untranslated_Changed(object sender, RoutedEventArgs e) => ApplyFilter();
 
     void FilterBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -936,6 +942,12 @@ public partial class MainWindow : Window
         FocusLine(line);
     }
 
+    void ExtractGranted_Click(object sender, RoutedEventArgs e)
+    {
+        int n = model.ExtractGranted();
+        ShowStatus(n > 0 ? $"부여 능력 {n}개를 str에 넣었어요." : "새로 넣을 부여 능력(「【…】」)이 없어요.");
+    }
+
     void RemoveLine_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is StringSlot line) model.RemoveAbilityLine(line);
@@ -970,6 +982,121 @@ public partial class MainWindow : Window
         if (model.SelectedPrint != null) model.MovePrint(model.SelectedPrint, 1);
     }
 
+    #endregion
+
+    #region tools: classes, formats, checks, translation files
+    bool NeedDb()
+    {
+        if (currentDb != null) return true;
+        Ask("먼저 왼쪽에서 카드 DB를 골라 주세요.", Title);
+        return false;
+    }
+
+    void ClassManager_Click(object sender, RoutedEventArgs e)
+    {
+        if (!NeedDb() || !ConfirmLeave()) return;
+        var win = new ClassManagerWindow(currentDb!.Path, allRows.Select(r => r.Card).ToList()) { Owner = this };
+        win.ShowDialog();
+        if (!win.Changed) return;
+        ReloadCards(currentRow?.Card.Id);
+        ShowStatus("클래스 표를 고쳤어요.");
+    }
+
+    void FormatManager_Click(object sender, RoutedEventArgs e)
+    {
+        var win = new FormatManagerWindow(lists, FormatsPath) { Owner = this };
+        win.ShowDialog();
+        if (!win.Modified) return;
+        model.RefreshFormats();
+        ShowStatus($"포맷 {lists.Formats.Count}개");
+    }
+
+    void ValidatePack_Click(object sender, RoutedEventArgs e)
+    {
+        if (!NeedDb()) return;
+        var issues = PackValidator.Validate(currentDb!.Path, allRows.Select(r => r.Card).ToList(), AllOpenIds().ToHashSet());
+        new ValidationWindow(currentDb.Title, issues, cid =>
+        {
+            if (shownRows.FirstOrDefault(r => r.Card.Id == cid) == null) { UntranslatedBox.IsChecked = false; FilterBox.Text = ""; }
+            if (shownRows.FirstOrDefault(r => r.Card.Id == cid) is { } row && ConfirmLeave()) SelectRow(row);
+        }) { Owner = this }.Show();
+    }
+
+    void ToolsButton_Click(object sender, RoutedEventArgs e)
+    {
+        ToolsMenu.PlacementTarget = ToolsButton;
+        ToolsMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        ToolsMenu.IsOpen = true;
+    }
+
+    /// <summary>WXCore\tools next to the open database, if there is one.</summary>
+    string ToolsFolder()
+    {
+        for (string? d = currentDb == null ? null : Path.GetDirectoryName(Path.GetFullPath(currentDb.Path)); d != null; d = Path.GetDirectoryName(d))
+            if (File.Exists(Path.Combine(d, "tools", "build_db.py"))) return Path.Combine(d, "tools");
+        return DialogFolder();
+    }
+
+    string? PickJson(string name, bool save)
+    {
+        FileDialog dlg = save ? new SaveFileDialog { OverwritePrompt = false } : new OpenFileDialog();
+        dlg.Title = name + (save ? " 내보내기 (파일에 합쳐요)" : " 가져오기");
+        dlg.Filter = "JSON (*.json)|*.json";
+        dlg.FileName = name;
+        dlg.InitialDirectory = ToolsFolder();
+        return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+    }
+
+    void ExportJson(string name, Func<string, IEnumerable<Card>, int> export)
+    {
+        if (!NeedDb() || !ConfirmLeave() || PickJson(name, true) is not { } path) return;
+        try { ShowStatus($"{name}에 {export(path, allRows.Select(r => r.Card))}장을 썼어요."); }
+        catch (Exception ex) { Ask("내보내지 못했어요.\n" + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    void ImportJson(string name, Func<string, IEnumerable<Card>, List<Card>> import)
+    {
+        if (!NeedDb() || !ConfirmLeave() || PickJson(name, false) is not { } path) return;
+        try
+        {
+            var updated = import(path, allRows.Select(r => r.Card));
+            if (updated.Count == 0) { ShowStatus($"{name}에서 바뀌는 카드가 없어요."); return; }
+            if (Ask($"{updated.Count}장의 카드를 {name} 내용으로 바꿔서 저장할까요?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question)
+                != MessageBoxResult.Yes) return;
+            CardDb.Write(currentDb!.Path, updated);
+            ReloadCards(currentRow?.Card.Id);
+            ShowStatus($"{name}에서 {updated.Count}장을 바꿨어요.");
+        }
+        catch (Exception ex) { Ask("가져오지 못했어요.\n" + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    void ExportTextsKo_Click(object sender, RoutedEventArgs e) => ExportJson("texts_ko.json", TranslationJson.ExportTextsKo);
+    void ImportTextsKo_Click(object sender, RoutedEventArgs e) => ImportJson("texts_ko.json", TranslationJson.ImportTextsKo);
+    void ExportStrings_Click(object sender, RoutedEventArgs e) => ExportJson("strings.json", TranslationJson.ExportStrings);
+    void ImportStrings_Click(object sender, RoutedEventArgs e) => ImportJson("strings.json", TranslationJson.ImportStrings);
+
+    /// <summary>The granted ability extraction of the str box, for every card of the database.</summary>
+    void BulkGranted_Click(object sender, RoutedEventArgs e)
+    {
+        if (!NeedDb() || !ConfirmLeave()) return;
+        var probe = new EditorModel(lists);
+        var updated = new List<Card>();
+        int total = 0;
+        foreach (var c in allRows.Select(r => r.Card))
+        {
+            probe.Load(c);
+            int n = probe.ExtractGranted();
+            if (n == 0) continue;
+            updated.Add(probe.ToCard());
+            total += n;
+        }
+        if (updated.Count == 0) { ShowStatus("새로 넣을 부여 능력(「【…】」)이 없어요."); return; }
+        if (Ask($"{updated.Count}장에서 부여 능력 {total}개를 찾았어요. str 빈 칸에 넣어서 저장할까요?", Title,
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        CardDb.Write(currentDb!.Path, updated);
+        ReloadCards(currentRow?.Card.Id);
+        ShowStatus($"{updated.Count}장에 부여 능력 {total}개를 넣었어요.");
+    }
     #endregion
 
     #region script and image

@@ -29,6 +29,23 @@
                     <Button Style="{StaticResource Tool}" Click="ScriptMenuButton_Click" ToolTip="스크립트를 열 프로그램 바꾸기" Padding="4,5">▾</Button>
                     <Button Style="{StaticResource Tool}" Click="ImportImage_Click" ToolTip="카드 이미지 가져오기 (Ctrl+I)">이미지</Button>
                     <Button Style="{StaticResource Tool}" Click="OpenFolder_Click" ToolTip="이 DB가 있는 폴더 열기">폴더</Button>
+                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="8,4"/>
+                    <Button Style="{StaticResource Tool}" Click="ClassManager_Click" ToolTip="이 DB의 클래스·루리그 타입: 오리카 클래스의 Lua 상수와 한국어 이름">클래스</Button>
+                    <Button Style="{StaticResource Tool}" Click="FormatManager_Click" ToolTip="커스텀 포맷 비트 (data\formats.json)">포맷</Button>
+                    <Button Style="{StaticResource Tool}" Click="ValidatePack_Click" ToolTip="이 DB 검사: 그림·동명 취급·뒷면·LB·부여 능력 str·클래스 상수">검사</Button>
+                    <Button x:Name="ToolsButton" Style="{StaticResource Tool}" Click="ToolsButton_Click" ToolTip="번역 JSON 내보내기·가져오기, 부여 능력 한꺼번에 추출">번역·도구 ▾
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="ToolsMenu">
+                                <MenuItem Header="texts_ko.json 내보내기..." Click="ExportTextsKo_Click"/>
+                                <MenuItem Header="texts_ko.json 가져오기..." Click="ImportTextsKo_Click"/>
+                                <Separator/>
+                                <MenuItem Header="strings.json 내보내기..." Click="ExportStrings_Click"/>
+                                <MenuItem Header="strings.json 가져오기..." Click="ImportStrings_Click"/>
+                                <Separator/>
+                                <MenuItem Header="이 DB의 부여 능력(「【】」)을 str에 한꺼번에" Click="BulkGranted_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <TextBlock x:Name="ZoomText" Style="{StaticResource Label}" ToolTip="Ctrl + 마우스 휠, Ctrl+= / Ctrl+- / Ctrl+0"/>
@@ -93,10 +110,12 @@
 
                 <Border Grid.Row="2" Style="{StaticResource Card}" Padding="10">
                     <DockPanel>
+                        <CheckBox x:Name="UntranslatedBox" DockPanel.Dock="Top" Content="미번역만" Margin="2,0,0,6" Checked="Untranslated_Changed" Unchecked="Untranslated_Changed"
+                                  ToolTip="일본어 원문은 있는데 한국어 이름·능력·LB 중 빈 것이 있는 카드만"/>
                         <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                             <TextBox x:Name="FilterBox" TextChanged="FilterBox_TextChanged" PreviewKeyDown="FilterBox_PreviewKeyDown"
-                                     ToolTip="지금 DB의 카드를 코드·이름(한·일)·텍스트·종류·클래스·카드 번호·제작 정보로 찾아요. 띄어쓰기로 여러 단어, Esc로 지우기 (Ctrl+F)"/>
-                            <TextBlock Text="🔍 카드 검색 — 이름·텍스트·코드·카드 번호 (Ctrl+F)" Foreground="#9CA3AF" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                     ToolTip="지금 DB의 카드를 코드·이름(한·일)·텍스트·종류·클래스·제작 정보로 찾아요. 띄어쓰기로 여러 단어, Esc로 지우기 (Ctrl+F)"/>
+                            <TextBlock Text="🔍 카드 검색 — 이름·텍스트·코드 (Ctrl+F)" Foreground="#9CA3AF" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
                                        Visibility="{Binding Text.IsEmpty, ElementName=FilterBox, Converter={StaticResource Vis}}"/>
                         </Grid>
                         <TextBlock x:Name="CountText" DockPanel.Dock="Bottom" Foreground="{StaticResource Muted}" Margin="2,6,0,0"/>
@@ -342,8 +361,17 @@
                             <StackPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,10"
                                         ToolTip="올스타는 모든 카드가 써요. 바꾸면 모든 인쇄본에 같이 들어가요">
                                 <TextBlock Text="올스타" Foreground="{StaticResource Muted}" Margin="0,0,14,0"/>
-                                <CheckBox x:Name="FormatKeyBox" Content="키 셀렉션" IsChecked="{Binding FormatKey}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                <CheckBox x:Name="FormatDivaBox" Content="디바 셀렉션" IsChecked="{Binding FormatDiva}" VerticalAlignment="Center"/>
+                                <!-- chips from data\formats.json (툴바 「포맷」) -->
+                                <ItemsControl x:Name="FormatChips" ItemsSource="{Binding Formats}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ToggleButton Style="{StaticResource Chip}" Content="{Binding Text}" IsChecked="{Binding IsChecked}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
 
                             <TextBlock Grid.Row="10" Text="읽는 법"/>
@@ -451,6 +479,8 @@
                                             <TextBlock Text="str (모드·안내 문구)"/>
                                             <CheckBox Content="모드 자동 채우기" IsChecked="{Binding StrsAuto}" Margin="14,0,0,0"
                                                       ToolTip="능력 줄과 라이프 버스트의 ①②를 앞쪽 칸에 채워요. str 칸을 직접 고치면 꺼져요"/>
+                                            <Button Style="{StaticResource Small}" Content="부여 능력 추출" Margin="14,0,0,0" Click="ExtractGranted_Click"
+                                                    ToolTip="능력 줄·LB의 「【常】…」「【自】…」 같은 부여 능력을 마지막으로 쓴 칸 뒤에 넣어요 (번호는 안 밀려요)"/>
                                         </StackPanel>
                                     </Expander.Header>
                                     <ItemsControl ItemsSource="{Binding StrSlots}" Margin="0,4,0,0">

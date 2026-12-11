@@ -1,7 +1,7 @@
 ﻿using Microsoft.Data.Sqlite;
 using YellowEditorX.Core;
 
-// Usage: YellowEditorX.Tests <lists.json> <copy of wixoss.db>
+// Usage: YellowEditorX.Tests <lists.json> <copy of wixoss.db> [WXCore\tools: texts_ko.json and strings.json are written back the same]
 int failures = 0;
 void Check(bool ok, string what)
 {
@@ -333,6 +333,70 @@ Check(CardDb.Read(a, 123) == null && Rows(a, "SELECT cid FROM texts UNION ALL SE
     hist.Undo();
     Check(!File.Exists(f1.Picture(500, 3)), "undo a new image removes it");
 }
+
+// 11. tools: granted abilities, formats, classes, pack check, translation files
+Check(CardText.GrantedAbilities("相手のシグニ1体は「【常】：パワー+1000。」と「【自】：「バニッシュ」する。」を得る。「通常」").SequenceEqual(new[] {
+          "【常】：パワー+1000。", "【自】：「バニッシュ」する。" }), "granted abilities in 「」, nested 「」 kept, others skipped");
+model.Load(new Card { Id = 8, Kind = { "スペル" }, Ko = { Abilities = { "①A\r\n②시그니 1체는 「【常】：파워 +1000」을 얻는다." }, Ability = "①A\r\n②시그니 1체는 「【常】：파워 +1000」을 얻는다.", Strs = { "①A", "②시그니 1체는 「【常】：파워 +1000」을 얻는다." } } });
+Check(model.ExtractGranted() == 1 && model.StrSlots[2].Text == "【常】：파워 +1000" && model.ExtractGranted() == 0 && model.IsDirty,
+      "granted ability after the last used str, once");
+
+var fmtFile = Path.Combine(tmp, "formats.json");
+File.WriteAllText(fmtFile, """[{"bit": 2, "id": "x", "name": "가짜 디바"}, {"bit": 8, "id": "cup", "name": "컵"}, {"bit": 6, "id": "bad", "name": "두 비트"}]""");
+var fl = CardLists.Parse("{}");
+fl.LoadFormats(fmtFile);
+Check(fl.Formats.Select(f => f.Bit).SequenceEqual(new long[] { 1, 2, 8 }) && fl.Formats[1].Name == "디바 셀렉션" && fl.NextFormatBit() == 4,
+      "formats.json: official two fixed, one-bit customs only");
+var fm = new EditorModel(fl);
+fm.Load(new Card { Id = 9, Prints = { new CardPrint { Idx = 1, Formats = 1 | 16 }, new CardPrint { Idx = 2, Formats = 1 | 16 } } });
+fm.Formats.Single(f => f.Value == 8).IsChecked = true;
+Check(fm.Formats.Count == 3 && fm.Formats[0].IsChecked && fm.ToCard().Prints.All(p => p.Formats == (1 | 8 | 16)), "a custom chip sets its bit on every print; unknown bits stay");
+
+var rows0 = ClassRows.Read(a);
+var newType = rows0.Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000);
+Check(ClassRows.Check(newType with { Const = "bad const" }, rows0) != null && ClassRows.Check(newType with { Id = 5 }, rows0) != null
+      && ClassRows.Check(newType with { Const = "NEW_TYPE", Ko = "새 타입" }, rows0) == null, "class row checks: const, orica ID");
+ClassRows.Write(a, newType with { Const = "NEW_TYPE", Ko = "새 타입" });
+Check(ClassRows.Read(a).Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000).Const == "NEW_TYPE", "class row written");
+Check(ClassRows.Used(new[] { lrigCard }, newType) && !ClassRows.Used(new[] { sample }, newType), "a lrig using the type");
+ClassRows.Write(a, new ClassRow(ClassTable.System, 1000, "", "新系統", ""));
+var orica = new Card { Id = 1000001, Kind = { "シグニ" }, LifeBurst = true, Alias = 999999999, Ko = { Name = "검사", Abilities = { "「【自】：X」를 얻는다." }, Ability = "「【自】：X」를 얻는다." },
+                       Prints = { new CardPrint { Idx = 1 } } };
+var issues = PackValidator.Validate(a, new[] { orica }, new HashSet<long> { orica.Id });
+Check(issues.Count == 5 && issues.Any(i => i.Message.Contains("新系統")) && issues.Any(i => i.Message.Contains("999999999"))
+      && issues.Any(i => i.Message.Contains("LB")) && issues.Any(i => i.Message.Contains("부여 능력")) && issues.Any(i => i.Message.Contains("그림")),
+      "pack check: " + string.Join(" / ", issues.Select(i => i.Message)));
+
+var koFile = Path.Combine(tmp, "texts_ko.json");
+var withKo = all.Where(c => c.Ko.Name.Length > 0).ToList();
+var koBack = TranslationJson.ExportTextsKo(koFile, withKo) == withKo.Count ? TranslationJson.ImportTextsKo(koFile, all) : null;
+Check(koBack?.Count == 0, $"texts_ko.json: what is exported imports with no change: {koBack?.Count} " + Diff(koBack?.FirstOrDefault()));
+string Diff(Card? c)
+{
+    if (c == null) return "";
+    var o = all.First(x => x.Id == c.Id);
+    return $"{c.Id} name {o.Ko.Name == c.Ko.Name} ab {o.Ko.Ability == c.Ko.Ability} [{o.Ko.Ability}] vs [{c.Ko.Ability}] lines {o.Ko.Abilities.Count}/{c.Ko.Abilities.Count} strs [{string.Join("|", o.Ko.Strs)}] vs [{string.Join("|", c.Ko.Strs)}] ja [{string.Join("|", o.Ja.Strs)}] vs [{string.Join("|", c.Ja.Strs)}] lb {o.Ko.LifeBurst == c.Ko.LifeBurst}";
+}
+var strFile = Path.Combine(tmp, "strings.json");
+TranslationJson.ExportStrings(strFile, all);
+var strBack = TranslationJson.ImportStrings(strFile, all);
+Check(strBack.Count == 0, $"strings.json: what is exported imports with no change: {strBack.Count} " + Diff(strBack.FirstOrDefault()));
+var changedKo = withKo[0].Clone();
+changedKo.Ko.Name = "바뀐 이름";
+TranslationJson.ExportTextsKo(koFile, new[] { changedKo });
+var imported = TranslationJson.ImportTextsKo(koFile, all);
+Check(imported.Count == 1 && imported[0].Ko.Name == "바뀐 이름" && imported[0].Ko.Abilities.SequenceEqual(withKo[0].Ko.Abilities), "texts_ko.json: one name changed");
+if (args.Length > 2)
+    foreach (var name in new[] { "texts_ko.json", "strings.json" })
+    {
+        var copyFile = Path.Combine(tmp, "same_" + name);
+        File.Copy(Path.Combine(args[2], name), copyFile, true);
+        if (name == "texts_ko.json") TranslationJson.ExportTextsKo(copyFile, Array.Empty<Card>());
+        else TranslationJson.ExportStrings(copyFile, Array.Empty<Card>());
+        string got = File.ReadAllText(copyFile), want = File.ReadAllText(Path.Combine(args[2], name));
+        int at = Enumerable.Range(0, Math.Min(got.Length, want.Length)).FirstOrDefault(i => got[i] != want[i], -1);
+        Check(got == want, $"WXCore {name} written back byte for byte: {got.Length}/{want.Length} at {at}: [{(at < 0 ? "" : got.Substring(Math.Max(0, at - 30), 60))}] vs [{(at < 0 ? "" : want.Substring(Math.Max(0, at - 30), 60))}]");
+    }
 
 Directory.Delete(tmp, true);
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILURES");

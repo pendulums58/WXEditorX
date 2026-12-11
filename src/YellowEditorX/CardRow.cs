@@ -19,6 +19,8 @@ public sealed class CardRow : INotifyPropertyChanged
     public string PowerText { get; }
     /// <summary>Lower-case text the filter searches in.</summary>
     public string SearchText { get; }
+    /// <summary>Has ja text but no ko name, ability or life burst.</summary>
+    public bool IsUntranslated { get; }
 
     public CardRow(Card c)
     {
@@ -29,6 +31,8 @@ public sealed class CardRow : INotifyPropertyChanged
         ColorText = Card.ColorText(c.Color);
         LevelText = Card.NumberText(c.Level);
         PowerText = Card.NumberText(c.Power);
+        IsUntranslated = !c.Ja.IsEmpty && (c.Ko.Name.Trim().Length == 0 || c.Ja.Ability.Length > 0 && c.Ko.Ability.Length == 0
+                                           || c.Ja.LifeBurst.Length > 0 && c.Ko.LifeBurst.Length == 0);
         SearchText = string.Join("\n", new[] { Code, c.Ko.Name, c.Ja.Name, c.Ko.Reading, c.Ja.Reading, Kind, c.Ko.Ability, c.Ja.Ability,
                                                c.Ko.LifeBurst, c.Ja.LifeBurst, c.Maker, c.Tags, c.Pack }
                                        .Concat(c.Class)).ToLowerInvariant();

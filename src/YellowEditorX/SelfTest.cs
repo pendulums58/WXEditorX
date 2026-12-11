@@ -87,6 +87,10 @@ public partial class MainWindow
         T(!model.IsDirty, "showing a card changes nothing");
         T(model.ShowLimit && !model.ShowPower, "ルリグ: limit shown, power hidden");
         Snapshot(outDir, "official.png");
+        UntranslatedBox.IsChecked = true;
+        T(shownRows.Count > 0 && shownRows.Count < allRows.Count && shownRows.All(r => r.IsUntranslated), $"미번역만: {shownRows.Count} cards");
+        UntranslatedBox.IsChecked = false;
+        T(shownRows.Count == allRows.Count, "미번역만 off shows every card");
 
         // 2. a ko translation of an official card: only texts(ko) is added, ja and card_meta stay as they were
         string oldKo = first.Ko.Name;
@@ -141,7 +145,7 @@ public partial class MainWindow
         await Idle();
         T(model.AbilityLines.Count == 2 && Children<TextBox>(AbilityList).ElementAt(2).IsKeyboardFocused, "줄 추가: a second line, focused");
         model.AbilityLines[1].Text = "【出】：以下の1つを選ぶ。\r\n①A\r\n②B";
-        FormatKeyBox.IsChecked = true;
+        Chip("키 셀렉션").IsChecked = true;
         await Idle();
         Chip("無").IsChecked = true;
         T(Chip("赤").IsChecked == false && Chip("青").IsChecked == false, "無 turns the colors off");

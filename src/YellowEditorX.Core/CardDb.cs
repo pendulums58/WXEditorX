@@ -288,6 +288,9 @@ public static class CardDb
 
     public const string ModeMarks = "①②③④⑤⑥⑦⑧⑨";
 
+    /// <summary>How many modes build_db.py puts at the front of str for this text and life burst.</summary>
+    public static int ModeCount(string ability, string lifeBurst) => Modes(Stored(ability)).Count + Modes(Stored(lifeBurst)).Count;
+
     /// <summary>build_db.py modes_of: from ① ~ ⑨ to the next mark or line break.</summary>
     public static List<string> Modes(string text)
     {
@@ -326,8 +329,12 @@ public static class CardDb
         List<string> abilities = edited ? SplitAbilities(t.Ability) : t.Abilities.Select(Stored).ToList();
         var strs = t.Strs.Select(Stored).ToList();
         if (edited || t.LifeBurst != t.ReadLifeBurst)
+        {
+            // The modes of the text as read lead str; what follows them stays (a str may itself be "①", a button label).
+            int readModes = ModeCount(string.Join("\n", t.Abilities), t.ReadLifeBurst);
             strs = Modes(Stored(t.Ability)).Concat(Modes(Stored(t.LifeBurst)))
-                .Concat(strs.Where(s => s.Length > 0 && ModeMarks.IndexOf(s[0]) < 0)).ToList();
+                .Concat(strs.Skip(readModes).Where(s => s.Length > 0)).ToList();
+        }
         for (int i = 0; i < Math.Min(abilities.Count, MaxAbility); i++)
             if (abilities[i].Length > 0) rows.Add((StrAbility, i, abilities[i]));
         for (int i = 0; i < Math.Min(strs.Count, MaxStr); i++)

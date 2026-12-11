@@ -22,6 +22,35 @@ public sealed class CardText
         Name == o.Name && Reading == o.Reading && Ability == o.Ability && LifeBurst == o.LifeBurst && Flavor == o.Flavor
         && TrimEnd(Abilities).SequenceEqual(TrimEnd(o.Abilities)) && TrimEnd(Strs).SequenceEqual(TrimEnd(o.Strs));
 
+    static readonly string[] GrantedMarks = { "【常】", "【自】", "【起】", "【出】", "【チーム" };
+
+    /// <summary>
+    /// Abilities the text gives to something, written in 「…」 (「」 inside kept) or "…" and starting with 【常】【自】【起】【出】【チーム….
+    /// Scripts show them with aux.Stringid, so they go to str.
+    /// </summary>
+    public static List<string> GrantedAbilities(string text)
+    {
+        var list = new List<string>();
+        void Add(string inner)
+        {
+            inner = inner.Trim();
+            if (GrantedMarks.Any(m => inner.StartsWith(m, StringComparison.Ordinal)) && !list.Contains(inner)) list.Add(inner);
+        }
+        int depth = 0, start = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '「') { if (depth++ == 0) start = i + 1; }
+            else if (text[i] == '」' && depth > 0 && --depth == 0) Add(text[start..i]);
+        }
+        var quoted = text.Split('"');
+        for (int i = 1; i < quoted.Length - 1; i += 2) Add(quoted[i]);
+        return list;
+    }
+
+    /// <summary>The granted abilities of the ability lines (or the text) and the life burst, in order.</summary>
+    public List<string> AllGranted() =>
+        (Abilities.Count > 0 ? Abilities : new List<string> { Ability }).Append(LifeBurst).SelectMany(GrantedAbilities).Distinct().ToList();
+
     /// <summary>Without the empty slots at the end (they are not rows).</summary>
     public static List<string> TrimEnd(IEnumerable<string> slots)
     {
