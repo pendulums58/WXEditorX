@@ -39,8 +39,9 @@ Check(CardDb.IsPack(copy) && CardDb.IsPack(official), "both are packs");
 var all = CardDb.ReadAll(official);
 Console.WriteLine($"official: {all.Count} cards, {all.Sum(c => c.Prints.Count)} prints, {all.Count(c => !c.Ko.IsEmpty)} with ko");
 Check(all.Count > 7000 && all.All(c => c.IsOfficial && c.Prints.Count > 0 && c.Ja.Name.Length > 0), "official cards read");
-// 새 팩도 공식 이름에는 공식 ID를 준다(에디터는 공식 DB를 열 때 이것을 채운다)
-CardDb.OfficialClasses = CardDb.ReadClasses(official);
+// 새 팩도 공식 이름에는 공식 ID를 준다(이름은 공식 DB 옆 lang/ja/strings.conf, 에디터는 DB를 열 때 찾는다)
+Check(CardDb.FindOfficial(Path.GetDirectoryName(Path.GetFullPath(official))!) == Path.GetFullPath(official), "official folder found (wixoss.db + lang/ja/strings.conf)");
+CardDb.SetOfficial(official);
 CardDb.Write(copy, all);
 var again = CardDb.ReadAll(copy);
 var differ = all.Zip(again).Where(p => !p.First.SameAs(p.Second)).Select(p => p.First.Id).ToList();
@@ -263,7 +264,8 @@ CardDb.Write(a, new[] { lrigCard });
 var lr = CardDb.Read(a, 124)!;
 Check(lr.Class.SequenceEqual(lrigCard.Class) && lr.GrowEna == "{W}" && lr.Limit == 2
       && Rows(a, "SELECT lrig_type, cost_ena, lim FROM cards WHERE cid=124").Single() == $"[{arm.Id(ClassTable.LrigType, "タマ")}, 1000]|{{W}}|2"
-      && Rows(a, "SELECT kind, id, ja FROM classes WHERE id>=1000").SequenceEqual(new[] { "2|1000|新しいタイプ" }),
+      && ClassRows.Read(a).Select(r => $"{r.Kind}|{r.Id}|{r.Ja}").SequenceEqual(new[] { "2|1000|新しいタイプ" })
+      && File.ReadAllText(ClassRows.Conf(a, "ja")).Contains("!lrig 1000 新しいタイプ") && !File.Exists(ClassRows.Conf(a, "ko")),
       "lrig: lrig_type IDs (a new name gets 1000), grow cost in cost_ena: " + Rows(a, "SELECT lrig_type, cost_ena, lim FROM cards WHERE cid=124").Single());
 CardDb.Write(a, Array.Empty<Card>(), new long[] { 124 });
 var gap = new Card { Id = 125, Kind = { "スペル" }, Ko = { Name = "빈 칸", Abilities = { "", "【出】：B" }, Ability = "【出】：B", Strs = { "", "안내" } } };
@@ -357,7 +359,17 @@ var newType = rows0.Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000);
 Check(ClassRows.Check(newType with { Const = "bad const" }, rows0) != null && ClassRows.Check(newType with { Id = 5 }, rows0) != null
       && ClassRows.Check(newType with { Const = "NEW_TYPE", Ko = "새 타입" }, rows0) == null, "class row checks: const, orica ID");
 ClassRows.Write(a, newType with { Const = "NEW_TYPE", Ko = "새 타입" });
-Check(ClassRows.Read(a).Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000).Const == "NEW_TYPE", "class row written");
+Check(ClassRows.Read(a).Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000) == newType with { Const = "NEW_TYPE", Ko = "새 타입" }
+      && File.ReadAllText(ClassRows.Conf(a, "ko")).Contains("!lrig 1000 새 타입")
+      && File.ReadAllText(ClassRows.ConstantFile(a)).Contains("LRIG_NEW_TYPE = 1000"),
+      "class row written: ja·ko strings.conf and <팩>_constant.lua");
+ClassRows.Write(a, newType with { Const = "NEW_TYPE2", Ko = "새 타입" });
+Check(File.ReadAllLines(ClassRows.ConstantFile(a)).Count(l => l.StartsWith("LRIG_")) == 1
+      && ClassRows.Read(a).Single(r => r.Kind == ClassTable.LrigType && r.Id == 1000).Const == "NEW_TYPE2", "rewriting a row replaces its lines");
+ClassRows.Write(a, newType with { Const = "NEW_TYPE", Ko = "새 타입" });
+var scriptOf = new CardFiles(a).EnsureScript(new Card { Id = 1000777, Ko = { Name = "상수 쓰는 카드" } }, out _);
+Check(File.ReadAllText(scriptOf).Contains($"Duel.LoadScript(\"{Path.GetFileName(ClassRows.ConstantFile(a))}\")"), "a new script loads the pack's constant file");
+File.Delete(scriptOf);
 Check(ClassRows.Used(new[] { lrigCard }, newType) && !ClassRows.Used(new[] { sample }, newType), "a lrig using the type");
 ClassRows.Write(a, new ClassRow(ClassTable.System, 1000, "", "新系統", ""));
 var orica = new Card { Id = 1000001, Kind = { "シグニ" }, LifeBurst = true, Alias = 999999999, Ko = { Name = "검사", Abilities = { "「【自】：X」를 얻는다." }, Ability = "「【自】：X」를 얻는다." },

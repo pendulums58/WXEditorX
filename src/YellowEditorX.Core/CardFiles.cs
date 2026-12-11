@@ -3,8 +3,12 @@ namespace YellowEditorX.Core;
 /// <summary>Image and script files that belong to a card, next to its pack .db: pics/&lt;cid&gt;.png, pics/&lt;cid&gt;_&lt;idx&gt;.png, script/c&lt;cid&gt;.lua.</summary>
 public sealed class CardFiles
 {
-    public readonly string Root;
-    public CardFiles(string dbPath) => Root = Path.GetDirectoryName(Path.GetFullPath(dbPath))!;
+    public readonly string Root, DbPath;
+    public CardFiles(string dbPath)
+    {
+        DbPath = Path.GetFullPath(dbPath);
+        Root = Path.GetDirectoryName(DbPath)!;
+    }
 
     public string PicsFolder => Path.Combine(Root, "pics");
     /// <summary>idx 1 is pics/&lt;cid&gt;.png, the others pics/&lt;cid&gt;_&lt;idx&gt;.png.</summary>
@@ -87,8 +91,11 @@ public sealed class CardFiles
         created = false;
         if (File.Exists(lua)) return lua;
         Directory.CreateDirectory(Path.GetDirectoryName(lua)!);
+        // 팩에 상수 파일(<팩>_constant.lua)이 있으면 맨 위에서 읽는다
+        string constants = ClassRows.ConstantFile(DbPath);
+        string load = File.Exists(constants) ? $"Duel.LoadScript(\"{Path.GetFileName(constants)}\")\r\n" : "";
         File.WriteAllText(lua,
-            "--" + c.Name + "\r\nlocal s,id=GetID()\r\nfunction s.initial_effect(c)\r\n\t\r\nend\r\n",
+            "--" + c.Name + "\r\n" + load + "local s,id=GetID()\r\nfunction s.initial_effect(c)\r\n\t\r\nend\r\n",
             new System.Text.UTF8Encoding(false));
         created = true;
         return lua;

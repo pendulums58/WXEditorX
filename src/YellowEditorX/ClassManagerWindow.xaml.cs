@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using YellowEditorX.Core;
@@ -5,20 +6,25 @@ using YellowEditorX.Core;
 namespace YellowEditorX;
 
 /// <summary>
-/// The classes table of the open database. The pack's own classes (1000~) get their Lua constant and ko name here;
-/// official ones (1~999) are only shown. Cards keep class names, so a renamed class shows the new name after reloading.
+/// The classes of the open database's folder (lang/&lt;언어&gt;/strings.conf and script/&lt;팩&gt;_constant.lua). The pack's own classes
+/// (1000~) get their Lua constant and ko name here; official ones (1~999, the WXCore folder) are only shown.
+/// Cards keep class names, so a renamed class shows the new name after reloading.
 /// </summary>
 public partial class ClassManagerWindow : Window
 {
     readonly string dbPath;
     readonly IReadOnlyList<Card> cards;
     List<ClassRow> rows = new();
+    /// <summary>The official classes (shown, and checked against), unless the open database is the official one.</summary>
+    readonly List<ClassRow> official;
     public bool Changed { get; private set; }
 
     public ClassManagerWindow(string dbPath, IReadOnlyList<Card> cards)
     {
         this.dbPath = dbPath;
         this.cards = cards;
+        official = CardDb.OfficialPath is { } o && !string.Equals(Path.GetFullPath(o), Path.GetFullPath(dbPath), StringComparison.OrdinalIgnoreCase)
+            ? ClassRows.Read(o) : new();
         InitializeComponent();
         Refresh();
     }
@@ -28,7 +34,7 @@ public partial class ClassManagerWindow : Window
     void Refresh()
     {
         if (Grid == null) return;
-        rows = ClassRows.Read(dbPath);
+        rows = ClassRows.Read(dbPath).Concat(official).ToList();
         string q = (SearchBox?.Text ?? "").Trim().ToLowerInvariant();
         var shown = rows.Where(r => r.Kind == Kind && (OricaOnlyBox.IsChecked != true || r.IsOrica))
                         .Where(r => q.Length == 0 || $"{r.Id} {r.Const} {r.Ja} {r.Ko}".ToLowerInvariant().Contains(q)).ToList();

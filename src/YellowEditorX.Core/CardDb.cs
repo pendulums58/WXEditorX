@@ -4,7 +4,8 @@ using Microsoft.Data.Sqlite;
 namespace YellowEditorX.Core;
 
 /// <summary>
-/// Reads and writes WXCore pack .db files (cards, prints, card_meta, texts, strings, classes).
+/// Reads and writes WXCore pack .db files (cards, prints, card_meta, texts, strings). Class names and constants are files
+/// next to the .db (<see cref="ClassRows"/>).
 /// The Card model keeps names (kind, class, timing, ...) as the editor shows them; this class turns them into the
 /// bits and IDs of the WXCore schema and back.
 /// </summary>
@@ -53,13 +54,9 @@ public static class CardDb
       cid INTEGER, lang TEXT, kind INTEGER, idx INTEGER, text TEXT,
       PRIMARY KEY(cid, lang, kind, idx)
     );
-    CREATE TABLE classes(  -- 이름 <-> ID. kind 0 系統(콜론 없는 클래스 포함), 1 種族, 2 루리그 타입, 3 카드군(SET_, 코드는 setcodes.json). 공식 1~999, 오리카 1000~
-      kind INTEGER, id INTEGER, const TEXT, ja TEXT, ko TEXT,
-      PRIMARY KEY(kind, id)
-    );
 """;
 
-    /// <summary>Tables keyed by cid (deleted and rewritten per card). classes is shared by the pack.</summary>
+    /// <summary>Tables keyed by cid (deleted and rewritten per card).</summary>
     static readonly string[] Tables = { "cards", "prints", "card_meta", "texts", "strings" };
 
     /// <summary>cards.type bits (wx::TYPE_*, build_db.py TYPE_BIT), in the order the editor shows kinds.</summary>
@@ -77,10 +74,28 @@ public static class CardDb
     public const int MaxAbility = 15, MaxStr = 16;
 
     /// <summary>
-    /// Class names of the official wixoss.db (kind → name → id). Set by the app from Settings so a new pack gives a known
-    /// name its official ID; names not found get a pack ID from 1000 up.
+    /// Class names of the official wixoss.db folder (lang/ja/strings.conf). A pack shows official IDs with these names and gives a
+    /// known name its official ID; names not found get a pack ID from 1000 up. Set with <see cref="SetOfficial"/>.
     /// </summary>
     public static ClassTable? OfficialClasses;
+    public static string? OfficialPath;
+
+    public static void SetOfficial(string? dbPath)
+    {
+        OfficialPath = dbPath;
+        OfficialClasses = dbPath == null ? null : ClassRows.Table(dbPath);
+    }
+
+    /// <summary>The official wixoss.db with lang/ja/strings.conf beside it, in start or a folder above it (the editor sits in WXCore\editor).</summary>
+    public static string? FindOfficial(string start)
+    {
+        for (string? d = Directory.Exists(start) ? start : Path.GetDirectoryName(start); d != null; d = Path.GetDirectoryName(d))
+        {
+            string db = Path.Combine(d, "wixoss.db");
+            if (File.Exists(db) && File.Exists(Path.Combine(d, "lang", "ja", "strings.conf"))) return db;
+        }
+        return null;
+    }
 
     static SqliteConnection Open(string path, bool write)
     {
@@ -109,36 +124,26 @@ public static class CardDb
         cmd.ExecuteNonQuery();
     }
 
-    /// <summary>True when the file has the pack tables of the current schema (cards with a type column, strings, classes).</summary>
+    /// <summary>True when the file has the pack tables of the current schema (cards with a type column, strings).</summary>
     public static bool IsPack(string path)
     {
         try
         {
             using var con = Open(path, false);
             using var cmd = con.CreateCommand();
-            cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('cards','prints','card_meta','texts','strings','classes')";
-            if (Convert.ToInt64(cmd.ExecuteScalar()) != Tables.Length + 1) return false;
+            cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('cards','prints','card_meta','texts','strings')";
+            if (Convert.ToInt64(cmd.ExecuteScalar()) != Tables.Length) return false;
             cmd.CommandText = "SELECT count(*) FROM pragma_table_info('cards') WHERE name='type'";
             return Convert.ToInt64(cmd.ExecuteScalar()) == 1;
         }
         catch { return false; }
     }
 
-    /// <summary>The classes table of a .db (official or pack).</summary>
+    /// <summary>Names → IDs for a .db: its folder's files, then the official ones.</summary>
     public static ClassTable ReadClasses(string path)
     {
-        using var con = Open(path, false);
-        return ReadClasses(con, null);
-    }
-
-    static ClassTable ReadClasses(SqliteConnection con, SqliteTransaction? tr)
-    {
-        var t = new ClassTable();
-        using var cmd = con.CreateCommand();
-        cmd.Transaction = tr;
-        cmd.CommandText = "SELECT kind,id,ja,ko FROM classes";
-        using var r = cmd.ExecuteReader();
-        while (r.Read()) t.Add((int)r.GetInt64(0), r.GetInt64(1), S(r, 2).Length > 0 ? S(r, 2) : S(r, 3));
+        var t = ClassRows.Table(path);
+        if (OfficialClasses != null) t.AddMissing(OfficialClasses);
         return t;
     }
 
@@ -163,8 +168,8 @@ public static class CardDb
 
     static List<Card> Query(string path, long? id)
     {
+        var classes = ReadClasses(path);
         using var con = Open(path, false);
-        var classes = ReadClasses(con, null);
         string where = id != null ? " WHERE cid=$id" : "";
         SqliteDataReader Run(string sql)
         {
@@ -361,14 +366,16 @@ public static class CardDb
         {
             foreach (var t in Tables) Exec($"DELETE FROM {t} WHERE cid=$id", ("$id", id));
         }
-        // 이 팩의 이름 <-> ID. 없는 이름은 공식 ID, 그것도 없으면 1000부터 새로 받아 classes에 넣는다
-        var classes = ReadClasses(con, tr);
+        // 이 팩의 이름 <-> ID. 없는 이름은 공식 ID, 그것도 없으면 1000부터 새로 받아 팩의 strings.conf에 넣는다(상수는 「클래스」 창에서)
+        var classes = ReadClasses(path);
+        var own = ClassRows.Table(path);
         long Id(int kind, string name)
         {
             if (classes.Id(kind, name) is long id) return id;
-            id = OfficialClasses?.Id(kind, name) ?? classes.NextOricaId(kind);
+            id = Math.Max(own.NextOricaId(kind), classes.NextOricaId(kind));
             classes.Add(kind, id, name);
-            Exec("INSERT INTO classes VALUES($kind,$id,NULL,$ja,NULL)", ("$kind", kind), ("$id", id), ("$ja", name));
+            own.Add(kind, id, name);
+            ClassRows.Write(path, new ClassRow(kind, id, "", name, ""));
             return id;
         }
         foreach (long id in deletes ?? Array.Empty<long>()) Remove(id);
@@ -418,7 +425,7 @@ public static class CardDb
     }
 }
 
-/// <summary>classes table: name ↔ ID per kind (0 系統, 1 種族, 2 루리그 타입, 3 카드군).</summary>
+/// <summary>Name ↔ ID per kind (0 系統, 1 種族, 2 루리그 타입, 3 카드군), from lang/&lt;언어&gt;/strings.conf.</summary>
 public sealed class ClassTable
 {
     public const int System = 0, Race = 1, LrigType = 2, SetCode = 3;
@@ -437,6 +444,13 @@ public sealed class ClassTable
     public long? Id(int kind, string name) => ids.TryGetValue((kind, name), out var id) ? id : null;
     public string Name(int kind, long id) => names.TryGetValue((kind, id), out var n) ? n : id.ToString();
     public List<string> Names(int kind, IEnumerable<long> list) => list.Select(id => Name(kind, id)).ToList();
+
+    /// <summary>Adds the names of other that this table doesn't have (a pack's own names win).</summary>
+    public void AddMissing(ClassTable other)
+    {
+        foreach (var ((kind, id), name) in other.names)
+            if (!names.ContainsKey((kind, id))) Add(kind, id, name);
+    }
 
     public long NextOricaId(int kind) =>
         Math.Max(FirstOricaId, names.Keys.Where(k => k.Item1 == kind).Select(k => k.Item2 + 1).DefaultIfEmpty(FirstOricaId).Max());

@@ -329,9 +329,10 @@ public partial class MainWindow : Window
         if (currentDb == null) return false;
         try
         {
+            // 공식 이름(WXCore 폴더의 lang/ja/strings.conf): 팩도 공식 ID를 이름으로 보이고, 새 이름이 공식에 있으면 공식 ID를 받는다
+            if (CardDb.FindOfficial(currentDb.Path) is { } official && official != CardDb.OfficialPath) CardDb.SetOfficial(official);
+            else if (CardDb.OfficialPath == null) CardDb.SetOfficial(CardDb.FindOfficial(AppContext.BaseDirectory));
             var cards = CardDb.ReadAll(currentDb.Path);
-            // 공식 DB를 열면 그 classes 표를 기억한다: 새 팩에 쓰는 클래스·루리그 타입 이름이 공식 ID를 받는다
-            if (cards.Any(c => c.IsOfficial)) CardDb.OfficialClasses = CardDb.ReadClasses(currentDb.Path);
             lists.AddFrom(cards);
             allRows = cards.Select(c => new CardRow(c)).ToList();
         }

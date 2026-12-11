@@ -1,7 +1,7 @@
 <Window x:Class="YellowEditorX.ClassManagerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="클래스 · 루리그 타입 (지금 DB의 classes)" Width="760" Height="560"
+        Title="클래스 · 루리그 타입 · 카드군 (lang\&lt;언어&gt;\strings.conf · script\&lt;팩&gt;_constant.lua)" Width="760" Height="560"
         WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}" UseLayoutRounding="True">
     <Grid Margin="12">
         <Grid.RowDefinitions>
@@ -55,7 +55,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="오리카 클래스 추가 / 수정 (ID 1000~32767 — 현재 DB의 classes 테이블에 저장돼요)"
+                <TextBlock Text="오리카 클래스 추가 / 수정 (ID 1000~32767 — 이름은 이 DB 폴더의 lang\ja·ko\strings.conf, 상수는 script\&lt;팩&gt;_constant.lua에 저장돼요)"
                            Grid.ColumnSpan="8" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/>
                 <TextBlock Grid.Row="1" Text="ID" VerticalAlignment="Center" Margin="0,0,6,0"/>
                 <TextBox x:Name="IdBox" Grid.Row="1" Grid.Column="1" FontFamily="Consolas" ToolTip="1000~32767 (비워 두면 다음 빈 ID)"/>
