@@ -31,7 +31,7 @@ public sealed class CardRow : INotifyPropertyChanged
         PowerText = Card.NumberText(c.Power);
         SearchText = string.Join("\n", new[] { Code, c.Ko.Name, c.Ja.Name, c.Ko.Reading, c.Ja.Reading, Kind, c.Ko.Ability, c.Ja.Ability,
                                                c.Ko.LifeBurst, c.Ja.LifeBurst, c.Maker, c.Tags, c.Pack }
-                                       .Concat(c.Class).Concat(c.Prints.Select(p => p.CardNo))).ToLowerInvariant();
+                                       .Concat(c.Class)).ToLowerInvariant();
     }
 
     public bool IsCurrent

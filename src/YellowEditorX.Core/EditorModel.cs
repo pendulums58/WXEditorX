@@ -44,9 +44,7 @@ public sealed class PrintRow : Notifier
 {
     readonly Action changed;
     int idx;
-    string cardNo = "", setCode = "", rarity = "", illustrator = "", image = "";
-    /// <summary>The name as printed on the official card; not edited, kept as it was.</summary>
-    public string RawName = "";
+    string image = "";
     /// <summary>Format bits of this print. Edited for the whole card (see <see cref="EditorModel.FormatKey"/>).</summary>
     public long? Formats;
     /// <summary>prints.flavor; the first print's is edited as the card's flavor text.</summary>
@@ -55,25 +53,19 @@ public sealed class PrintRow : Notifier
     public PrintRow(CardPrint p, Action changed)
     {
         this.changed = changed;
-        idx = p.Idx; cardNo = p.CardNo; setCode = p.SetCode; rarity = p.Rarity; illustrator = p.Illustrator; image = p.Image;
+        idx = p.Idx; image = p.Image;
         Formats = p.Formats;
-        RawName = p.RawName;
         Flavor = p.Flavor;
     }
 
     void S(ref string f, string? v, [CallerMemberName] string? name = null) { if (Set(ref f, v ?? "", name)) changed(); }
     public int Idx { get => idx; internal set { if (Set(ref idx, value)) changed(); } }
-    public string CardNo { get => cardNo; set => S(ref cardNo, value); }
-    public string SetCode { get => setCode; set => S(ref setCode, value); }
-    public string Rarity { get => rarity; set => S(ref rarity, value); }
-    public string Illustrator { get => illustrator; set => S(ref illustrator, value); }
     /// <summary>The official image URL; empty for an orica (its picture is pics\&lt;cid&gt;.png).</summary>
     public string Image { get => image; set => S(ref image, value); }
 
     public CardPrint ToPrint() => new()
     {
-        Idx = idx, CardNo = cardNo.Trim(), SetCode = setCode.Trim(), Rarity = rarity.Trim(), Illustrator = illustrator.Trim(),
-        Image = image.Trim(), RawName = RawName, Formats = Formats, Flavor = Flavor,
+        Idx = idx, Image = image.Trim(), Formats = Formats, Flavor = Flavor,
     };
 }
 
@@ -91,7 +83,7 @@ public sealed class EditorModel : Notifier
 
     const long Colorless = 0x100;
 
-    string code = "", alias = "", name = "", reading = "", ability = "", lbText = "", flavor = "";
+    string code = "", alias = "", back = "", name = "", reading = "", ability = "", lbText = "", flavor = "";
     string level = "", limit = "", power = "", coin = "";
     string costEna = "", costOther = "", growEna = "", growOther = "";
     string classes = "", limitCond = "", team = "";
@@ -130,6 +122,9 @@ public sealed class EditorModel : Notifier
     void S(ref string f, string? v, [CallerMemberName] string? name = null) { if (Set(ref f, v ?? "", name)) OnChanged(); }
     public string Code { get => code; set => S(ref code, value); }
     public string Alias { get => alias; set => S(ref alias, value); }
+    /// <summary>양면 카드의 앞면이면 뒷면 코드(cards.back). 뒷면이면 <see cref="FrontText"/>로 앞면을 보여 준다.</summary>
+    public string Back { get => back; set => S(ref back, value); }
+    public string FrontText => loaded.Front == 0 ? "" : $"앞면: {loaded.Front}";
     public string Name { get => name; set => S(ref name, value); }
     public string Reading { get => reading; set => S(ref reading, value); }
     public string Ability { get => ability; set => S(ref ability, value); }
@@ -204,7 +199,8 @@ public sealed class EditorModel : Notifier
     // Taken from what the official cards fill in. A field that has a value is shown whatever the kind,
     // and every field is shown while no kind is chosen.
     static readonly string[] LevelKinds = { "シグニ", "ルリグ", "アシストルリグ", "レゾナ" };
-    static readonly string[] LimitKinds = { "ルリグ", "アシストルリグ" };
+    static readonly string[] LimitKinds = { "ルリグ", "アシストルリグ", "シグニ", "レゾナ" };
+    static readonly string[] UsageLimitKinds = { "シグニ", "レゾナ" };
     static readonly string[] PowerKinds = { "シグニ", "レゾナ" };
     static readonly string[] CostKinds = { "アーツ", "スペル", "ピース", "キー" };
     static readonly string[] GrowKinds = { "ルリグ", "アシストルリグ" };
@@ -221,6 +217,8 @@ public sealed class EditorModel : Notifier
 
     public bool ShowLevel => Uses(LevelKinds, level.Trim().Length > 0);
     public bool ShowLimit => Uses(LimitKinds, limit.Trim().Length > 0);
+    /// <summary>루리그는 리미트, 시그니·레조나는 사용 리미트(낼 때 레벨 대신 리미트에 더하는 값, 비우면 레벨).</summary>
+    public string LimitLabel => Kinds.Any(k => k.IsChecked && UsageLimitKinds.Contains(k.Text)) ? "사용 리미트" : "리미트";
     public bool ShowPower => Uses(PowerKinds, power.Trim().Length > 0);
     public bool ShowCost => Uses(CostKinds, costEna.Trim().Length > 0 || costOther.Trim().Length > 0);
     public bool ShowGrow => Uses(GrowKinds, growEna.Trim().Length > 0 || growOther.Trim().Length > 0);
@@ -238,7 +236,7 @@ public sealed class EditorModel : Notifier
     {
         nameof(ShowLevel), nameof(ShowLimit), nameof(ShowPower), nameof(ShowCost), nameof(ShowGrow), nameof(ShowClass),
         nameof(ShowTeam), nameof(ShowCoin), nameof(ShowGuard), nameof(ShowLifeBurst), nameof(ShowTiming), nameof(ShowLimitCond),
-        nameof(ShowCostRow), nameof(ShowOtherRow),
+        nameof(ShowCostRow), nameof(ShowOtherRow), nameof(LimitLabel),
     };
     #endregion
 
@@ -276,6 +274,7 @@ public sealed class EditorModel : Notifier
         source = c.Source.Length > 0 ? c.Source : Card.Orica;
         Code = c.Id == 0 ? "" : c.Id.ToString();
         Alias = c.Alias == 0 ? "" : c.Alias.ToString();
+        Back = c.Back == 0 ? "" : c.Back.ToString();
         Name = c.Ko.Name; Reading = c.Ko.Reading; Ability = c.Ko.Ability; LbText = c.Ko.LifeBurst; Flavor = c.Ko.Flavor;
         ja = c.Ja.Clone();
 
@@ -347,7 +346,7 @@ public sealed class EditorModel : Notifier
     public PrintRow AddPrint()
     {
         var first = Prints.FirstOrDefault();
-        var row = new PrintRow(new CardPrint { Idx = Prints.Count + 1, SetCode = first?.SetCode ?? "", Formats = CardFormats }, OnChanged);
+        var row = new PrintRow(new CardPrint { Idx = Prints.Count + 1, Formats = CardFormats }, OnChanged);
         Prints.Add(row);
         SelectedPrint = row;
         return row;
@@ -420,6 +419,7 @@ public sealed class EditorModel : Notifier
     {
         if (!long.TryParse(code.Trim(), out long id) || id <= 0) return "카드 코드(cid)를 숫자로 입력해 주세요.";
         if (alias.Trim().Length > 0 && !long.TryParse(alias.Trim(), out _)) return "동명 취급은 카드 코드(숫자)여야 합니다.";
+        if (back.Trim().Length > 0 && !long.TryParse(back.Trim(), out _)) return "뒷면은 카드 코드(숫자)여야 합니다.";
         foreach (var (label, v) in new[] { ("레벨", level), ("리미트", limit), ("파워", power), ("코인", coin) })
             if (!TryNumber(v, out _)) return $"{label}은(는) 0 이상의 숫자나 ∞로 입력해 주세요. (비워 둬도 돼요)";
         if (!IsCost(costEna)) return "비용은 {W}{R}{U}{G}{B}{C} 형식으로 입력해 주세요. 혼성은 {W/B}.";
@@ -449,7 +449,7 @@ public sealed class EditorModel : Notifier
             Class = SplitList(classes), LimitCond = SplitList(limitCond), Team = SplitList(team),
             Guard = guard, LifeBurst = lifeBurst,
             Ko = KoText(),
-            Back = loaded.Back, Front = loaded.Front, SetCode = loaded.SetCode,
+            Back = long.TryParse(back.Trim(), out long bk) ? bk : 0, Front = loaded.Front, SetCode = loaded.SetCode,
             Ja = ja.Clone(),
             Prints = Prints.Select(p => p.ToPrint()).ToList(),
             Maker = maker.Trim(), Tags = tags.Trim(), Pack = pack.Trim(), Created = created.Trim(), Modified = modified.Trim(),

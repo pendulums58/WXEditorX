@@ -119,7 +119,7 @@ public partial class MainWindow
         await Idle();
         T(model.Code == "1000001", $"first code of the new pack: {model.Code}");
         T(model.Maker == "시안" && model.Prints.Count == 1, "maker filled in, one print");
-        T(model.ShowPower && !model.ShowLimit && !model.ShowGrow, "シグニ: power shown, limit and grow hidden");
+        T(model.ShowPower && model.ShowLimit && model.LimitLabel == "사용 리미트" && !model.ShowGrow, "シグニ: power and 사용 리미트 shown, grow hidden");
         NameBox.Text = "테스트 시그니";
         model.Level = "3";
         model.Power = "8000";
@@ -135,8 +135,6 @@ public partial class MainWindow
         T(model.Ability.EndsWith("《赤》《無》") && DescBox.IsKeyboardFocused, "symbol buttons add to the end of the ability text");
         model.Ability = model.Ability.Replace("《赤》《無》", "");
         FormatKeyBox.IsChecked = true;
-        model.Prints[0].CardNo = "TEST-001";
-        model.Prints[0].Rarity = "SR";
         await Idle();
         Chip("無").IsChecked = true;
         T(Chip("赤").IsChecked == false && Chip("青").IsChecked == false, "無 turns the colors off");
@@ -160,14 +158,14 @@ public partial class MainWindow
         var files = new CardFiles(pack);
         T(File.Exists(files.Picture(1000001)) && CardImage.Source != null, "picture of idx 1 written and shown");
         model.AddPrint();
-        model.Prints[1].CardNo = "TEST-001P";
+        model.Prints[1].Image = "second";
         await Idle();
         T(model.PictureIdx == 2 && CardImage.Source == null, "new print selected, no picture yet");
         ImportImage(bmp, "test");
         T(File.Exists(files.Picture(1000001, 2)), "picture of idx 2 written as _2");
         T(SaveCurrent() && CardDb.Read(pack, 1000001)!.Prints.Select(p => p.Idx).SequenceEqual(new[] { 1, 2 }), "two prints saved");
         model.MovePrint(model.Prints[1], -1);
-        T(model.Prints[0].CardNo == "TEST-001P" && model.Prints[0].Idx == 1 && model.Prints[1].Idx == 2, "moving a print renumbers idx");
+        T(model.Prints[0].Image == "second" && model.Prints[0].Idx == 1 && model.Prints[1].Idx == 2, "moving a print renumbers idx");
         T(model.Prints.All(p => p.Formats == Card.FormatKey), "the added print has the card's formats");
         model.Load(CardDb.Read(pack, 1000001));
 

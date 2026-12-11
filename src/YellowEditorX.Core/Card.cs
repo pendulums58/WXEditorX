@@ -27,15 +27,14 @@ public sealed class CardText
 public sealed class CardPrint
 {
     public int Idx = 1;
-    /// <summary>CardNo, SetCode, Rarity, Illustrator and RawName are not in the WXCore schema any more (kept for the edit screen until it drops them).</summary>
-    public string CardNo = "", SetCode = "", Rarity = "", Illustrator = "", Image = "", RawName = "", Flavor = "";
+    /// <summary>Image: the official image URL (an orica's picture is pics\&lt;cid&gt;.png). Flavor: prints.flavor.</summary>
+    public string Image = "", Flavor = "";
     /// <summary>cards.formats (the card's bits, the same on every print).</summary>
     public long? Formats;
 
     public CardPrint Clone() => (CardPrint)MemberwiseClone();
     public bool SameAs(CardPrint o) =>
-        Idx == o.Idx && CardNo == o.CardNo && SetCode == o.SetCode && Rarity == o.Rarity && Illustrator == o.Illustrator
-        && Image == o.Image && RawName == o.RawName && Formats == o.Formats && Flavor == o.Flavor;
+        Idx == o.Idx && Image == o.Image && Formats == o.Formats && Flavor == o.Flavor;
 }
 
 /// <summary>

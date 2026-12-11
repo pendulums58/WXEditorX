@@ -221,6 +221,10 @@
                                 <TextBlock Text="동명 취급" Margin="18,0,8,0"/>
                                 <TextBox Width="90" Text="{Binding Alias, UpdateSourceTrigger=PropertyChanged}"
                                          ToolTip="이름이 같아서 같은 카드로 취급할 대표 카드의 코드 (없으면 비워 두기). 일러만 다른 버전은 인쇄본으로 넣어요"/>
+                                <TextBlock Text="뒷면" Margin="18,0,8,0"/>
+                                <TextBox Width="90" Text="{Binding Back, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="양면 카드의 앞면이면 뒷면 카드의 코드 (없으면 비워 두기). 뒷면 카드는 덱 목록에 나오지 않아요"/>
+                                <TextBlock Text="{Binding FrontText}" Foreground="{StaticResource Muted}" Margin="8,0,0,0"/>
                                 <TextBlock Text="{Binding SourceText}" Foreground="White" Background="#6B7280" Padding="7,2" Margin="14,0,0,0"/>
                                 <TextBlock x:Name="NewBadge" Text="새 카드" Foreground="White" Background="#16A34A" Padding="7,2" Margin="8,0,0,0"
                                            Visibility="{Binding IsNew, Converter={StaticResource Vis}}"/>
@@ -260,7 +264,7 @@
                                     <TextBox Width="48" Text="{Binding Level, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="Number_PreviewKeyDown" ToolTip="↑ / ↓ 키로 1씩. ∞는 ∞ 또는 -1"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,16,4" Visibility="{Binding ShowLimit, Converter={StaticResource Vis}}">
-                                    <TextBlock Text="리미트"/>
+                                    <TextBlock Text="{Binding LimitLabel}"/>
                                     <TextBox Width="48" Text="{Binding Limit, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="Number_PreviewKeyDown" ToolTip="↑ / ↓ 키로 1씩. ∞는 ∞ 또는 -1"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,16,4" Visibility="{Binding ShowPower, Converter={StaticResource Vis}}">
@@ -452,10 +456,7 @@
                                   BorderThickness="0" Background="Transparent" RowHeaderWidth="0" SelectionMode="Single" MaxHeight="260">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="idx" Binding="{Binding Idx}" IsReadOnly="True" Width="34"/>
-                                <DataGridTextColumn Header="카드 번호" Binding="{Binding CardNo, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
-                                <DataGridTextColumn Header="세트" Binding="{Binding SetCode, UpdateSourceTrigger=PropertyChanged}" Width="70"/>
-                                <DataGridTextColumn Header="레어도" Binding="{Binding Rarity, UpdateSourceTrigger=PropertyChanged}" Width="52"/>
-                                <DataGridTextColumn Header="일러스트" Binding="{Binding Illustrator, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                <DataGridTextColumn Header="이미지" Binding="{Binding Image, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>

@@ -105,7 +105,7 @@ model.MovePrint(p2, -1);
 Check(model.Prints[0] == p2 && p2.Idx == 1 && model.PictureIdx == 1, "moved up becomes idx 1");
 model.RemovePrint(p2);
 Check(model.Prints.Count == 1 && model.Prints[0].Idx == 1, "removed, renumbered");
-Check(model.ShowPower && !model.ShowLimit && !model.ShowTiming, "シグニ fields");
+Check(model.ShowPower && model.ShowLimit && model.LimitLabel == "사용 리미트" && !model.ShowTiming, "シグニ fields: 사용 리미트");
 model.Kinds.Single(k => k.Text == "シグニ").IsChecked = false;
 model.Kinds.Single(k => k.Text == "アーツ").IsChecked = true;
 Check(!model.ShowPower && model.ShowTiming && model.ShowCost, "アーツ fields");
