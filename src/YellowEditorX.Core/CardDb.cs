@@ -286,7 +286,7 @@ public static class CardDb
         s.IndexOf('\n') < 0 ? s : s.Replace("\r\n", "\n").Replace("\n", "\r\n");
     static string Stored(string s) => s.Replace("\r\n", "\n");
 
-    const string ModeMarks = "①②③④⑤⑥⑦⑧⑨";
+    public const string ModeMarks = "①②③④⑤⑥⑦⑧⑨";
 
     /// <summary>build_db.py modes_of: from ① ~ ⑨ to the next mark or line break.</summary>
     public static List<string> Modes(string text)

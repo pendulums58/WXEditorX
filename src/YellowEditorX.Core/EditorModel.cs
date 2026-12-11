@@ -39,6 +39,24 @@ public sealed class FlagOption : Notifier
     internal void SetSilently(bool v) => Set(ref isChecked, v, nameof(IsChecked));
 }
 
+/// <summary>One strings row being edited: an ability line or a str. idx is fixed (scripts point at it).</summary>
+public sealed class StringSlot : Notifier
+{
+    readonly Action<StringSlot> changed;
+    string text;
+    public int Idx { get; }
+    /// <summary>The ja row of the same idx (official cards), read-only.</summary>
+    public string Ja { get; }
+    public bool HasJa => Ja.Length > 0;
+
+    public StringSlot(int idx, string text, string ja, Action<StringSlot> changed)
+    {
+        Idx = idx; this.text = text; Ja = ja; this.changed = changed;
+    }
+    public string Text { get => text; set { if (Set(ref text, value ?? "")) changed(this); } }
+    internal void SetSilently(string v) => Set(ref text, v, nameof(Text));
+}
+
 /// <summary>One row of the print list, as typed.</summary>
 public sealed class PrintRow : Notifier
 {
@@ -80,15 +98,19 @@ public sealed class EditorModel : Notifier
     public List<FlagOption> Colors { get; } = new();
     public ObservableCollection<FlagOption> Timings { get; } = new();
     public ObservableCollection<PrintRow> Prints { get; } = new();
+    /// <summary>strings kind 0, by idx. A line removed in the middle stays as an empty slot.</summary>
+    public ObservableCollection<StringSlot> AbilityLines { get; } = new();
+    /// <summary>strings kind 1: always <see cref="CardDb.MaxStr"/> slots.</summary>
+    public ObservableCollection<StringSlot> StrSlots { get; } = new();
 
     const long Colorless = 0x100;
 
-    string code = "", alias = "", back = "", name = "", reading = "", ability = "", lbText = "", flavor = "";
+    string code = "", alias = "", back = "", name = "", reading = "", lbText = "", flavor = "";
     string level = "", limit = "", power = "", coin = "";
     string costEna = "", costOther = "", growEna = "", growOther = "";
     string classes = "", limitCond = "", team = "";
     string maker = "", tags = "", pack = "", created = "", modified = "";
-    bool guard, lifeBurst;
+    bool guard, lifeBurst, strsAuto;
     string source = Card.Orica;
     CardText ja = new();
     /// <summary>The card as loaded: an emptied cost goes back to its null or "", and list order is kept.</summary>
@@ -110,6 +132,7 @@ public sealed class EditorModel : Notifier
         Colors.Add(new FlagOption(Colorless, "無", OnColorChanged));
         foreach (var t in lists.Timing) AddChip(Timings, t, _ => OnChanged());
         Prints.CollectionChanged += (_, _) => { Renumber(); RaiseFormats(); OnChanged(); };
+        AbilityLines.CollectionChanged += (_, _) => OnLineChanged(null);
         Load(null);
     }
 
@@ -127,8 +150,20 @@ public sealed class EditorModel : Notifier
     public string FrontText => loaded.Front == 0 ? "" : $"앞면: {loaded.Front}";
     public string Name { get => name; set => S(ref name, value); }
     public string Reading { get => reading; set => S(ref reading, value); }
-    public string Ability { get => ability; set => S(ref ability, value); }
-    public string LbText { get => lbText; set => S(ref lbText, value); }
+    /// <summary>The card text: the ability lines joined (texts preview; strings rows are the lines).</summary>
+    public string Ability => string.Join("\r\n", AbilityLines.Select(l => l.Text).Where(t => t.Length > 0));
+    public string AbilityCount => Ability.Length == 0 ? "" : $"{Ability.Replace("\r\n", "\n").Length}자";
+    public string LbText
+    {
+        get => lbText;
+        set { if (Set(ref lbText, value ?? "")) { if (strsAuto && !loading) FillModes(); OnChanged(); } }
+    }
+    /// <summary>While on, the modes (①②) of the ability lines and the life burst fill str like build_db.py. Typing in str turns it off.</summary>
+    public bool StrsAuto
+    {
+        get => strsAuto;
+        set { if (Set(ref strsAuto, value)) { if (value) FillModes(); OnChanged(); } }
+    }
     public string Flavor { get => flavor; set => S(ref flavor, value); }
     public string Level { get => level; set => S(ref level, value); }
     public string Limit { get => limit; set => S(ref limit, value); }
@@ -192,7 +227,7 @@ public sealed class EditorModel : Notifier
     public bool IsDirty { get => isDirty; private set => Set(ref isDirty, value); }
     public bool IsNew => Original == null;
     /// <summary>Changes, or a new card with something typed in, that would be lost by showing another card.</summary>
-    public bool HasUnsavedWork => IsDirty || IsNew && (name.Trim().Length > 0 || ability.Trim().Length > 0);
+    public bool HasUnsavedWork => IsDirty || IsNew && (name.Trim().Length > 0 || Ability.Trim().Length > 0);
     #endregion
 
     #region which fields a kind uses
@@ -275,8 +310,9 @@ public sealed class EditorModel : Notifier
         Code = c.Id == 0 ? "" : c.Id.ToString();
         Alias = c.Alias == 0 ? "" : c.Alias.ToString();
         Back = c.Back == 0 ? "" : c.Back.ToString();
-        Name = c.Ko.Name; Reading = c.Ko.Reading; Ability = c.Ko.Ability; LbText = c.Ko.LifeBurst; Flavor = c.Ko.Flavor;
+        Name = c.Ko.Name; Reading = c.Ko.Reading; LbText = c.Ko.LifeBurst; Flavor = c.Ko.Flavor;
         ja = c.Ja.Clone();
+        LoadStrings(c.Ko);
 
         foreach (var k in c.Kind) AddChip(Kinds, k, OnKindChanged);
         foreach (var k in Kinds) k.SetSilently(c.Kind.Contains(k.Text));
@@ -297,6 +333,7 @@ public sealed class EditorModel : Notifier
 
         foreach (var n in new[] { nameof(IsOfficial), nameof(SourceText), nameof(HasJa), nameof(JaName), nameof(JaReading),
                                   nameof(JaAbility), nameof(JaLbText), nameof(JaFlavor), nameof(ClassLabel), nameof(ClassChoices),
+                                  nameof(Ability), nameof(AbilityCount), nameof(StrsAuto),
                                   nameof(FormatKey), nameof(FormatDiva) }.Concat(ShowNames))
             Raise(n);
         loading = false;
@@ -326,8 +363,75 @@ public sealed class EditorModel : Notifier
         s.Split(new[] { ',', '、' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToList();
 
     /// <summary>Adds a choice from the drop-down to a list field ("Classes", "LimitCond" or "Team").</summary>
-    /// <summary>A symbol button: the icon code (《白》 and so on) goes at the end of the ability text.</summary>
-    public void AppendSymbol(string code) => Ability += code;
+    #region strings
+    void LoadStrings(CardText ko)
+    {
+        // A card made in code may only have the text; it is split like build_db.py.
+        var lines = ko.Abilities.Count > 0 || ko.Ability.Length == 0 ? ko.Abilities
+                  : CardDb.SplitAbilities(ko.Ability).Select(CardDb.NormalizeNewlines).ToList();
+        AbilityLines.Clear();
+        for (int i = 0; i < Math.Max(lines.Count, ja.Abilities.Count); i++)
+            AbilityLines.Add(new StringSlot(i, At(lines, i), At(ja.Abilities, i), OnLineChanged));
+        StrSlots.Clear();
+        for (int i = 0; i < Math.Max(CardDb.MaxStr, ko.Strs.Count); i++)
+            StrSlots.Add(new StringSlot(i, At(ko.Strs, i), At(ja.Strs, i), OnStrChanged));
+        // Auto only when str is what auto would give, so loading never changes a card.
+        strsAuto = CardText.TrimEnd(ko.Strs).SequenceEqual(AutoStrs());
+    }
+
+    static string At(List<string> list, int i) => i < list.Count ? list[i] : "";
+
+    void OnLineChanged(StringSlot? _)
+    {
+        if (loading) return;
+        if (strsAuto) FillModes();
+        Raise(nameof(Ability));
+        Raise(nameof(AbilityCount));
+        OnChanged();
+    }
+
+    void OnStrChanged(StringSlot _)
+    {
+        if (loading) return;
+        if (strsAuto) { strsAuto = false; Raise(nameof(StrsAuto)); }
+        OnChanged();
+    }
+
+    /// <summary>build_db.py: the modes of the text, then of the life burst, then the strs that aren't modes.</summary>
+    List<string> AutoStrs() =>
+        CardDb.Modes(Ability.Replace("\r\n", "\n")).Concat(CardDb.Modes(lbText.Replace("\r\n", "\n")))
+            .Concat(StrSlots.Select(s => s.Text).Where(t => t.Length > 0 && CardDb.ModeMarks.IndexOf(t[0]) < 0)).ToList();
+
+    void FillModes()
+    {
+        var list = AutoStrs();
+        for (int i = 0; i < StrSlots.Count; i++) StrSlots[i].SetSilently(At(list, i));
+    }
+
+    /// <summary>A new empty ability line at the end, or null when all <see cref="CardDb.MaxAbility"/> are used.</summary>
+    public StringSlot? AddAbilityLine()
+    {
+        if (AbilityLines.Count >= CardDb.MaxAbility) return null;
+        var line = new StringSlot(AbilityLines.Count, "", "", OnLineChanged);
+        AbilityLines.Add(line);
+        return line;
+    }
+
+    /// <summary>The last line goes away; one in the middle is emptied so the idx after it stay.</summary>
+    public void RemoveAbilityLine(StringSlot line)
+    {
+        if (line == AbilityLines.LastOrDefault() && !line.HasJa) AbilityLines.Remove(line);
+        else line.Text = "";
+    }
+
+    /// <summary>A symbol button: the icon code (《白》 and so on) goes at the end of the given line (else the last one).</summary>
+    public StringSlot? AppendSymbol(string code, StringSlot? line = null)
+    {
+        line ??= AbilityLines.LastOrDefault() ?? AddAbilityLine();
+        if (line != null) line.Text += code;
+        return line;
+    }
+    #endregion
 
     public void Append(string field, string value)
     {
@@ -456,11 +560,15 @@ public sealed class EditorModel : Notifier
         };
     }
 
-    /// <summary>The ko text as typed. The strings rows read (ability lines, str) come along so an unedited text keeps its idx.</summary>
+    /// <summary>The ko text as typed: ability lines and str by idx.</summary>
     CardText KoText()
     {
         var t = loaded.Ko.Clone();
-        t.Name = name.Trim(); t.Reading = reading.Trim(); t.Ability = ability; t.LifeBurst = lbText; t.Flavor = flavor;
+        t.Name = name.Trim(); t.Reading = reading.Trim(); t.LifeBurst = lbText; t.Flavor = flavor;
+        t.Abilities = CardText.TrimEnd(AbilityLines.Select(l => l.Text));
+        t.Ability = Ability;
+        t.Strs = CardText.TrimEnd(StrSlots.Select(s => s.Text));
+        t.ReadLifeBurst = lbText;   // str is as edited here; CardDb takes the modes again only for a text without lines
         return t;
     }
 

@@ -129,11 +129,18 @@ public partial class MainWindow
         model.Append(nameof(EditorModel.Classes), "精武：ウェポン");
         model.LifeBurst = true;
         model.LbText = "카드를 1장 뽑는다.";
-        model.Ability = "【常】：이 시그니의 파워는 +1000된다.";
+        AddLine_Click(this, new RoutedEventArgs());
+        await Idle();
+        model.AbilityLines[0].Text = "【常】：이 시그니의 파워는 +1000된다.";
         foreach (var label in new[] { "赤", "無" })
             Press(Children<Button>(SymbolBar).First(b => ((SymbolButton)b.DataContext).Label == label));
-        T(model.Ability.EndsWith("《赤》《無》") && DescBox.IsKeyboardFocused, "symbol buttons add to the end of the ability text");
-        model.Ability = model.Ability.Replace("《赤》《無》", "");
+        T(model.AbilityLines[0].Text.EndsWith("《赤》《無》") && Children<TextBox>(AbilityList).First().IsKeyboardFocused,
+          "symbol buttons add to the end of the ability line");
+        model.AbilityLines[0].Text = model.AbilityLines[0].Text.Replace("《赤》《無》", "");
+        AddLine_Click(this, new RoutedEventArgs());
+        await Idle();
+        T(model.AbilityLines.Count == 2 && Children<TextBox>(AbilityList).ElementAt(2).IsKeyboardFocused, "줄 추가: a second line, focused");
+        model.AbilityLines[1].Text = "【出】：以下の1つを選ぶ。\r\n①A\r\n②B";
         FormatKeyBox.IsChecked = true;
         await Idle();
         Chip("無").IsChecked = true;
@@ -148,6 +155,7 @@ public partial class MainWindow
           && saved.Color == (Card.Red | Card.Blue) && saved.Level == 3 && saved.Power == 8000 && saved.Limit == null
           && saved.Class.SequenceEqual(new[] { "精武：アーム", "精武：ウェポン" }) && saved.LifeBurst && saved.Ko.LifeBurst == "카드를 1장 뽑는다."
           && saved.Prints.Count == 1 && saved.Prints[0].Formats == Card.FormatKey
+          && saved.Ko.Abilities.Count == 2 && saved.Ko.Strs.SequenceEqual(new[] { "①A", "②B" })
           && saved.Maker == "시안" && saved.Created == today && saved.Modified == today,
           "new card read back field by field");
         T(!model.IsDirty && currentRow?.Card.Id == 1000001, "saved card is the current row");

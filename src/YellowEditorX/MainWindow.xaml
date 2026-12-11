@@ -394,7 +394,7 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <DockPanel>
-                            <TextBlock x:Name="DescCount" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" Margin="10,0,0,0"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding AbilityCount}" Foreground="{StaticResource Muted}" Margin="10,0,0,0"/>
                             <!-- symbol buttons from data\symbols.json -->
                             <ItemsControl x:Name="SymbolBar" DockPanel.Dock="Right" VerticalAlignment="Top">
                                 <ItemsControl.ItemsPanel>
@@ -405,17 +405,76 @@
                                         <Button Style="{StaticResource Small}" Content="{Binding Label}" Margin="3,0,0,0" MinWidth="28"
                                                 Click="Symbol_Click" Focusable="False">
                                             <Button.ToolTip>
-                                                <TextBlock><Run Text="{Binding Tip, Mode=OneWay}"/> — 능력 텍스트 끝에 <Run Text="{Binding Code, Mode=OneWay}"/> 넣기</TextBlock>
+                                                <TextBlock><Run Text="{Binding Tip, Mode=OneWay}"/> — 고른 능력 줄 끝에 <Run Text="{Binding Code, Mode=OneWay}"/> 넣기</TextBlock>
                                             </Button.ToolTip>
                                         </Button>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="능력 텍스트" Style="{StaticResource Heading}"/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="AddLine_Click" Margin="0,0,6,0"
+                                    ToolTip="능력 줄을 끝에 하나 더 (최대 15줄). 스크립트는 aux.Ability(id, 번호)로 가리켜요">줄 추가</Button>
+                            <TextBlock Text="능력 줄" Style="{StaticResource Heading}"/>
                         </DockPanel>
-                        <TextBox x:Name="DescBox" Grid.Row="1" Text="{Binding Ability, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" AcceptsTab="False"
-                                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" MinHeight="80"
-                                 FontSize="15" Padding="8,6" TextChanged="DescBox_TextChanged"/>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MinHeight="80">
+                            <StackPanel>
+                                <!-- strings kind 0: one ability per line. idx is fixed; a removed middle line stays empty -->
+                                <ItemsControl x:Name="AbilityList" ItemsSource="{Binding AbilityLines}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="24"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Idx}" Foreground="{StaticResource Muted}" Margin="0,8,0,0" ToolTip="idx (스크립트가 가리키는 번호)"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"
+                                                             VerticalContentAlignment="Top" FontSize="15" Padding="8,6" GotKeyboardFocus="Line_GotFocus"/>
+                                                    <TextBox Text="{Binding Ja, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"
+                                                         Foreground="{StaticResource Muted}" Padding="8,2,8,0" FontSize="13"
+                                                         Visibility="{Binding HasJa, Converter={StaticResource Vis}}"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Style="{StaticResource Small}" Content="✕" Margin="6,4,0,0" VerticalAlignment="Top"
+                                                        Click="RemoveLine_Click" ToolTip="이 줄 지우기 (중간 줄은 빈 칸으로 남아서 뒤 줄 번호가 그대로예요)"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Expander Header="카드 텍스트 미리보기" Margin="0,4,0,0">
+                                    <TextBox Text="{Binding Ability, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="14" Padding="8,6" Margin="0,4,0,0"/>
+                                </Expander>
+                                <!-- strings kind 1: modes and prompts, like YGOPro str1~16 -->
+                                <Expander Margin="0,6,0,0">
+                                    <Expander.Header>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="str (모드·안내 문구)"/>
+                                            <CheckBox Content="모드 자동 채우기" IsChecked="{Binding StrsAuto}" Margin="14,0,0,0"
+                                                      ToolTip="능력 줄과 라이프 버스트의 ①②를 앞쪽 칸에 채워요. str 칸을 직접 고치면 꺼져요"/>
+                                        </StackPanel>
+                                    </Expander.Header>
+                                    <ItemsControl ItemsSource="{Binding StrSlots}" Margin="0,4,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="24"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Idx}" Foreground="{StaticResource Muted}" Margin="0,5,0,0" ToolTip="aux.Stringid(id, 번호)"/>
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" FontSize="14" Padding="6,3"/>
+                                                        <TextBox Text="{Binding Ja, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"
+                                                         Foreground="{StaticResource Muted}" Padding="8,2,8,0" FontSize="13"
+                                                         Visibility="{Binding HasJa, Converter={StaticResource Vis}}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Expander>
+                            </StackPanel>
+                        </ScrollViewer>
                         <TextBlock Grid.Row="2" Text="라이프 버스트 텍스트" Style="{StaticResource Heading}" Margin="0,10,0,6"
                                    Visibility="{Binding ShowLifeBurst, Converter={StaticResource Vis}}"/>
                         <TextBox Grid.Row="3" Text="{Binding LbText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"

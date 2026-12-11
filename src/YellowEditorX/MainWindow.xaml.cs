@@ -918,12 +918,39 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>The ability line typed in last: symbol buttons add to it.</summary>
+    StringSlot? currentLine;
+
+    void Line_GotFocus(object sender, KeyboardFocusChangedEventArgs e) => currentLine = (sender as FrameworkElement)?.DataContext as StringSlot;
+
     void Symbol_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not SymbolButton s) return;
-        model.AppendSymbol(s.Code);
-        DescBox.Focus();
-        DescBox.CaretIndex = DescBox.Text.Length;
+        FocusLine(model.AppendSymbol(s.Code, currentLine != null && model.AbilityLines.Contains(currentLine) ? currentLine : null));
+    }
+
+    void AddLine_Click(object sender, RoutedEventArgs e)
+    {
+        var line = model.AddAbilityLine();
+        if (line == null) ShowStatus("능력 줄은 15줄까지예요.");
+        FocusLine(line);
+    }
+
+    void RemoveLine_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is StringSlot line) model.RemoveAbilityLine(line);
+    }
+
+    /// <summary>The text box of an ability line, with the caret at the end.</summary>
+    TextBox? FocusLine(StringSlot? line)
+    {
+        if (line == null) return null;
+        AbilityList.UpdateLayout();
+        if (AbilityList.ItemContainerGenerator.ContainerFromItem(line) is not DependencyObject row) return null;
+        var box = Children<TextBox>(row).First();
+        box.Focus();
+        box.CaretIndex = box.Text.Length;
+        return box;
     }
 
     void AddPrint_Click(object sender, RoutedEventArgs e) => model.AddPrint();
@@ -943,8 +970,6 @@ public partial class MainWindow : Window
         if (model.SelectedPrint != null) model.MovePrint(model.SelectedPrint, 1);
     }
 
-    void DescBox_TextChanged(object sender, TextChangedEventArgs e) =>
-        DescCount.Text = DescBox.Text.Length == 0 ? "" : $"{DescBox.Text.Replace("\r\n", "\n").Length}자";
     #endregion
 
     #region script and image

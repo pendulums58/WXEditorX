@@ -135,9 +135,32 @@ Check(model.ClassLabel == "루리그 타입" && model.ClassChoices == lists.Lrig
 var symbols = CardLists.LoadSymbols(Path.Combine(Path.GetDirectoryName(args[0])!, "symbols.json"));
 Check(symbols.Select(s => s.Code).SequenceEqual(new[] { "《白》", "《赤》", "《青》", "《緑》", "《黒》", "《無》" }) && symbols.All(s => s.Label.Length > 0),
       "symbols.json: " + string.Join(" ", symbols.Select(s => s.Label)));
-model.Ability = "【起】";
+model.Load(new Card { Id = 7, Kind = { "スペル" } });
+var l0 = model.AddAbilityLine()!;
+l0.Text = "【起】";
 model.AppendSymbol("《白》");
-Check(model.Ability == "【起】《白》", "symbol added at the end");
+Check(model.Ability == "【起】《白》", "symbol added at the end of the last line");
+
+// 4e. strings: ability lines by idx, modes fill str until str is typed in
+var l1 = model.AddAbilityLine()!;
+l1.Text = "以下の1つを選ぶ。\r\n①A\r\n②B";
+model.LbText = "③C";
+Check(model.StrsAuto && model.StrSlots.Count == CardDb.MaxStr && model.StrSlots.Take(4).Select(s => s.Text).SequenceEqual(new[] { "①A", "②B", "③C", "" }),
+      "modes of the lines and the life burst fill str");
+model.StrSlots[3].Text = "안내";
+Check(!model.StrsAuto, "typing in str turns auto off");
+model.RemoveAbilityLine(l0);
+var kt = model.ToCard().Ko;
+Check(model.AbilityLines.Count == 2 && kt.Abilities.SequenceEqual(new[] { "", "以下の1つを選ぶ。\r\n①A\r\n②B" })
+      && kt.Strs.SequenceEqual(new[] { "①A", "②B", "③C", "안내" }), "a removed middle line stays empty; str kept");
+model.RemoveAbilityLine(l1);
+Check(model.AbilityLines.Count == 1 && model.Ability == "", "the last line goes away");
+while (model.AddAbilityLine() != null) { }
+Check(model.AbilityLines.Count == CardDb.MaxAbility, "15 lines at most");
+var withJa = all.First(c => c.Ja.Abilities.Count > 1 && c.Ko.Abilities.Count > 0);
+model.Load(withJa);
+Check(model.AbilityLines.Select(l => l.Ja).SequenceEqual(withJa.Ja.Abilities) && model.StrSlots.All(s => s.Ja == (s.Idx < withJa.Ja.Strs.Count ? withJa.Ja.Strs[s.Idx] : "")),
+      "ja of the same idx beside each slot");
 
 // 5. dates of an orica
 model.Load(new Card { Id = 5, Source = Card.Orica, Created = "2026-01-01", Modified = "2026-01-02" });
@@ -243,6 +266,11 @@ Check(lr.Class.SequenceEqual(lrigCard.Class) && lr.GrowEna == "{W}" && lr.Limit 
       && Rows(a, "SELECT kind, id, ja FROM classes WHERE id>=1000").SequenceEqual(new[] { "2|1000|新しいタイプ" }),
       "lrig: lrig_type IDs (a new name gets 1000), grow cost in cost_ena: " + Rows(a, "SELECT lrig_type, cost_ena, lim FROM cards WHERE cid=124").Single());
 CardDb.Write(a, Array.Empty<Card>(), new long[] { 124 });
+var gap = new Card { Id = 125, Kind = { "スペル" }, Ko = { Name = "빈 칸", Abilities = { "", "【出】：B" }, Ability = "【出】：B", Strs = { "", "안내" } } };
+CardDb.Write(a, new[] { gap });
+Check(Rows(a, "SELECT kind, idx, text FROM strings WHERE cid=125").SequenceEqual(new[] { "0|1|【出】：B", "1|1|안내" })
+      && CardDb.Read(a, 125)!.Ko.SameAs(gap.Ko), "an empty slot keeps the idx after it");
+CardDb.Write(a, Array.Empty<Card>(), new long[] { 125 });
 CardDb.Write(a, Array.Empty<Card>(), new long[] { 123 });
 Check(CardDb.Read(a, 123) == null && Rows(a, "SELECT cid FROM texts UNION ALL SELECT cid FROM prints UNION ALL SELECT cid FROM card_meta UNION ALL SELECT cid FROM strings").Count == 0, "delete from every table");
 

@@ -20,7 +20,15 @@ public sealed class CardText
     }
     public bool SameAs(CardText o) =>
         Name == o.Name && Reading == o.Reading && Ability == o.Ability && LifeBurst == o.LifeBurst && Flavor == o.Flavor
-        && Strs.SequenceEqual(o.Strs);
+        && TrimEnd(Abilities).SequenceEqual(TrimEnd(o.Abilities)) && TrimEnd(Strs).SequenceEqual(TrimEnd(o.Strs));
+
+    /// <summary>Without the empty slots at the end (they are not rows).</summary>
+    public static List<string> TrimEnd(IEnumerable<string> slots)
+    {
+        var list = slots.ToList();
+        while (list.Count > 0 && list[^1].Length == 0) list.RemoveAt(list.Count - 1);
+        return list;
+    }
 }
 
 /// <summary>One row of prints: an illustration of the card. idx 1 is the main one.</summary>
