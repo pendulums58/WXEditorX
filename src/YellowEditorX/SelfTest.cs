@@ -149,7 +149,7 @@ public partial class MainWindow
         T(saved.Ko.Name == "테스트 시그니" && saved.Ja.IsEmpty && saved.Source == Card.Orica && saved.Kind.SequenceEqual(new[] { "シグニ" })
           && saved.Color == (Card.Red | Card.Blue) && saved.Level == 3 && saved.Power == 8000 && saved.Limit == null
           && saved.Class.SequenceEqual(new[] { "精武：アーム", "精武：ウェポン" }) && saved.LifeBurst && saved.Ko.LifeBurst == "카드를 1장 뽑는다."
-          && saved.Prints.Count == 1 && saved.Prints[0].CardNo == "TEST-001" && saved.Prints[0].Rarity == "SR" && saved.Prints[0].Formats == Card.FormatKey
+          && saved.Prints.Count == 1 && saved.Prints[0].Formats == Card.FormatKey
           && saved.Maker == "시안" && saved.Created == today && saved.Modified == today,
           "new card read back field by field");
         T(!model.IsDirty && currentRow?.Card.Id == 1000001, "saved card is the current row");

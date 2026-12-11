@@ -49,6 +49,8 @@ public sealed class PrintRow : Notifier
     public string RawName = "";
     /// <summary>Format bits of this print. Edited for the whole card (see <see cref="EditorModel.FormatKey"/>).</summary>
     public long? Formats;
+    /// <summary>prints.flavor; the first print's is edited as the card's flavor text.</summary>
+    public string Flavor = "";
 
     public PrintRow(CardPrint p, Action changed)
     {
@@ -56,6 +58,7 @@ public sealed class PrintRow : Notifier
         idx = p.Idx; cardNo = p.CardNo; setCode = p.SetCode; rarity = p.Rarity; illustrator = p.Illustrator; image = p.Image;
         Formats = p.Formats;
         RawName = p.RawName;
+        Flavor = p.Flavor;
     }
 
     void S(ref string f, string? v, [CallerMemberName] string? name = null) { if (Set(ref f, v ?? "", name)) changed(); }
@@ -70,7 +73,7 @@ public sealed class PrintRow : Notifier
     public CardPrint ToPrint() => new()
     {
         Idx = idx, CardNo = cardNo.Trim(), SetCode = setCode.Trim(), Rarity = rarity.Trim(), Illustrator = illustrator.Trim(),
-        Image = image.Trim(), RawName = RawName, Formats = Formats,
+        Image = image.Trim(), RawName = RawName, Formats = Formats, Flavor = Flavor,
     };
 }
 
@@ -445,11 +448,20 @@ public sealed class EditorModel : Notifier
             GrowEna = Cost(growEna, loaded.GrowEna), GrowOther = growOther.Trim(),
             Class = SplitList(classes), LimitCond = SplitList(limitCond), Team = SplitList(team),
             Guard = guard, LifeBurst = lifeBurst,
-            Ko = new CardText { Name = name.Trim(), Reading = reading.Trim(), Ability = ability, LifeBurst = lbText, Flavor = flavor },
+            Ko = KoText(),
+            Back = loaded.Back, Front = loaded.Front, SetCode = loaded.SetCode,
             Ja = ja.Clone(),
             Prints = Prints.Select(p => p.ToPrint()).ToList(),
             Maker = maker.Trim(), Tags = tags.Trim(), Pack = pack.Trim(), Created = created.Trim(), Modified = modified.Trim(),
         };
+    }
+
+    /// <summary>The ko text as typed. The strings rows read (ability lines, str) come along so an unedited text keeps its idx.</summary>
+    CardText KoText()
+    {
+        var t = loaded.Ko.Clone();
+        t.Name = name.Trim(); t.Reading = reading.Trim(); t.Ability = ability; t.LifeBurst = lbText; t.Flavor = flavor;
+        return t;
     }
 
     /// <summary>

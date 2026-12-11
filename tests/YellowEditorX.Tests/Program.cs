@@ -39,6 +39,8 @@ Check(CardDb.IsPack(copy) && CardDb.IsPack(official), "both are packs");
 var all = CardDb.ReadAll(official);
 Console.WriteLine($"official: {all.Count} cards, {all.Sum(c => c.Prints.Count)} prints, {all.Count(c => !c.Ko.IsEmpty)} with ko");
 Check(all.Count > 7000 && all.All(c => c.IsOfficial && c.Prints.Count > 0 && c.Ja.Name.Length > 0), "official cards read");
+// 새 팩도 공식 이름에는 공식 ID를 준다(에디터는 공식 DB를 열 때 이것을 채운다)
+CardDb.OfficialClasses = CardDb.ReadClasses(official);
 CardDb.Write(copy, all);
 var again = CardDb.ReadAll(copy);
 var differ = all.Zip(again).Where(p => !p.First.SameAs(p.Second)).Select(p => p.First.Id).ToList();
@@ -55,9 +57,15 @@ static List<string> Rows(string db, string sql)
     while (r.Read()) list.Add(string.Join("|", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? "NULL" : r.GetValue(i).ToString())));
     return list;
 }
-const string ListCols = "SELECT cid,kind,class,limit_cond,team,timing,color,level,lim,power,cost_ena,cost_other,coin,guard,life_burst,source,alias FROM cards ORDER BY cid";
-var rawDiff = Rows(official, ListCols).Except(Rows(copy, ListCols)).ToList();
-Check(rawDiff.Count == 0, $"cards rows written like build_db.py: {rawDiff.Count} differ, first {rawDiff.FirstOrDefault()}");
+foreach (var sql in new[] {
+    "SELECT * FROM cards ORDER BY cid",
+    "SELECT * FROM texts ORDER BY cid, lang",
+    "SELECT * FROM strings WHERE cid IN (SELECT cid FROM cards) ORDER BY cid, lang, kind, idx",  // 공통 선택지(cid 999990~)는 공식 DB에만
+    "SELECT * FROM prints ORDER BY cid, idx" })
+{
+    var rawDiff = Rows(official, sql).Except(Rows(copy, sql)).ToList();
+    Check(rawDiff.Count == 0, $"{sql}: {rawDiff.Count} rows differ from build_db.py, first {rawDiff.FirstOrDefault()}");
+}
 
 // 3. the editor shows every official card and gives it back unchanged
 var model = new EditorModel(lists);
@@ -104,12 +112,12 @@ Check(!model.ShowPower && model.ShowTiming && model.ShowCost, "アーツ fields"
 model.Kinds.Single(k => k.Text == "アーツ").IsChecked = false;
 Check(model.ShowPower && model.ShowLimit, "no kind: every field");
 
-// 4b. formats: the card shows what any print has; changing it sets every print
-var mixed = all.First(c => c.Prints.Select(p => p.Formats).Distinct().Count() > 1);
+// 4b. formats: cards.formats, the same on every print; changing it sets every print
+var mixed = all.First(c => c.Prints.Count > 1 && (c.Prints[0].Formats ?? 0) != 0);
 model.Load(mixed);
-long anyFormat = mixed.Prints.Aggregate(0L, (f, p) => f | (p.Formats ?? 0));
-Check(model.FormatKey == ((anyFormat & Card.FormatKey) != 0) && model.FormatDiva == ((anyFormat & Card.FormatDiva) != 0) && !model.IsDirty,
-      $"formats of {mixed.Id}: any print counts, nothing changes on load");
+long anyFormat = mixed.Prints[0].Formats ?? 0;
+Check(mixed.Prints.All(p => p.Formats == anyFormat) && model.FormatKey == ((anyFormat & Card.FormatKey) != 0) && model.FormatDiva == ((anyFormat & Card.FormatDiva) != 0) && !model.IsDirty,
+      $"formats of {mixed.Id}: the card's bits on every print, nothing changes on load");
 model.FormatDiva = !model.FormatDiva;
 Check(model.IsDirty && model.ToCard().Prints.Select(p => p.Formats).Distinct().Count() == 1, "a changed format goes to every print");
 model.Load(new Card { Id = 1, Prints = { new CardPrint { Idx = 1, Formats = 3 } } });
@@ -214,15 +222,29 @@ CardFiles.Restore(removed);
 Check(File.ReadAllText(fb.Picture(2, 2)) == "img2", "restore files");
 
 // 9. write / delete in one transaction; empty texts are not written
-var sample = new Card { Id = 123, Kind = { "シグニ" }, Class = { "精武：アーム" }, Color = Card.Red, Level = 2, Power = 5000, Ko = { Name = "테스트", Ability = "1줄\r\n2줄" },
-                        Prints = { new CardPrint { Idx = 1, CardNo = "T-001" } }, Maker = "시안" };
+var sample = new Card { Id = 123, Kind = { "シグニ" }, Class = { "精武：アーム" }, Color = Card.Red, Level = 2, Power = 5000,
+                        Ko = { Name = "테스트", Ability = "【出】：1줄\r\n①모드\r\n【自】：2줄", LifeBurst = "카드를 1장 뽑는다." },
+                        Prints = { new CardPrint { Idx = 1 } }, Maker = "시안" };
 CardDb.Write(a, new[] { sample });
 var read = CardDb.Read(a, 123)!;
-Check(read.SameAs(sample), "write then read");
-Check(Rows(a, "SELECT lang, ability FROM texts WHERE cid=123").SequenceEqual(new[] { "ko|1줄\n2줄" }), "only ko written, with \\n");
-Check(Rows(a, "SELECT kind, class FROM cards WHERE cid=123").Single() == "[\"シグニ\"]|[\"精武：アーム\"]", "lists as JSON like build_db.py");
+Check(read.Name == "테스트" && read.Ko.Ability == sample.Ko.Ability && read.Ko.LifeBurst == sample.Ko.LifeBurst && read.Class.SequenceEqual(sample.Class),
+      "write then read");
+Check(Rows(a, "SELECT lang, kind, idx, text FROM strings WHERE cid=123").SequenceEqual(new[] {
+          "ko|0|0|【出】：1줄\n①모드", "ko|0|1|【自】：2줄", "ko|1|0|①모드", "ko|2|0|카드를 1장 뽑는다." }),
+      "strings: ability lines, mode as str, life burst; only ko, with \\n: " + string.Join(" / ", Rows(a, "SELECT lang, kind, idx, text FROM strings WHERE cid=123")));
+var arm = CardDb.OfficialClasses!;
+Check(Rows(a, "SELECT type, class, lrig_type FROM cards WHERE cid=123").Single() == $"2|[[{arm.Id(ClassTable.System, "精武")}, {arm.Id(ClassTable.Race, "アーム")}]]|[]",
+      "type bits and class IDs like build_db.py");
+var lrigCard = new Card { Id = 124, Kind = { "ルリグ" }, Class = { "タマ", "新しいタイプ" }, GrowEna = "{W}", Level = 1, Limit = 2, Ko = { Name = "루리그" } };
+CardDb.Write(a, new[] { lrigCard });
+var lr = CardDb.Read(a, 124)!;
+Check(lr.Class.SequenceEqual(lrigCard.Class) && lr.GrowEna == "{W}" && lr.Limit == 2
+      && Rows(a, "SELECT lrig_type, cost_ena, lim FROM cards WHERE cid=124").Single() == $"[{arm.Id(ClassTable.LrigType, "タマ")}, 1000]|{{W}}|2"
+      && Rows(a, "SELECT kind, id, ja FROM classes WHERE id>=1000").SequenceEqual(new[] { "2|1000|新しいタイプ" }),
+      "lrig: lrig_type IDs (a new name gets 1000), grow cost in cost_ena: " + Rows(a, "SELECT lrig_type, cost_ena, lim FROM cards WHERE cid=124").Single());
+CardDb.Write(a, Array.Empty<Card>(), new long[] { 124 });
 CardDb.Write(a, Array.Empty<Card>(), new long[] { 123 });
-Check(CardDb.Read(a, 123) == null && Rows(a, "SELECT cid FROM texts UNION ALL SELECT cid FROM prints UNION ALL SELECT cid FROM card_meta").Count == 0, "delete from every table");
+Check(CardDb.Read(a, 123) == null && Rows(a, "SELECT cid FROM texts UNION ALL SELECT cid FROM prints UNION ALL SELECT cid FROM card_meta UNION ALL SELECT cid FROM strings").Count == 0, "delete from every table");
 
 // 10. operations and undo
 {

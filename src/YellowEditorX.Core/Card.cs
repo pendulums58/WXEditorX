@@ -3,25 +3,39 @@ namespace YellowEditorX.Core;
 /// <summary>One language row of texts. Official cards have ja; an orica only ko.</summary>
 public sealed class CardText
 {
+    /// <summary>Ability is the card text: the ability lines (strings kind 0) joined with line breaks. Flavor lives on the first print.</summary>
     public string Name = "", Reading = "", Ability = "", LifeBurst = "", Flavor = "";
+    /// <summary>strings rows as read, by idx ("" = an empty slot). Kept so a save without a text edit writes the same idx back.</summary>
+    public List<string> Abilities = new(), Strs = new();
+    /// <summary>LifeBurst as read, to tell whether it was edited (then the modes in str are taken again).</summary>
+    public string ReadLifeBurst = "";
 
-    public bool IsEmpty => Name.Length == 0 && Reading.Length == 0 && Ability.Length == 0 && LifeBurst.Length == 0 && Flavor.Length == 0;
-    public CardText Clone() => (CardText)MemberwiseClone();
+    public bool IsEmpty => Name.Length == 0 && Reading.Length == 0 && Ability.Length == 0 && LifeBurst.Length == 0 && Flavor.Length == 0
+                           && Strs.All(s => s.Length == 0);
+    public CardText Clone()
+    {
+        var t = (CardText)MemberwiseClone();
+        t.Abilities = new(Abilities); t.Strs = new(Strs);
+        return t;
+    }
     public bool SameAs(CardText o) =>
-        Name == o.Name && Reading == o.Reading && Ability == o.Ability && LifeBurst == o.LifeBurst && Flavor == o.Flavor;
+        Name == o.Name && Reading == o.Reading && Ability == o.Ability && LifeBurst == o.LifeBurst && Flavor == o.Flavor
+        && Strs.SequenceEqual(o.Strs);
 }
 
 /// <summary>One row of prints: an illustration of the card. idx 1 is the main one.</summary>
 public sealed class CardPrint
 {
     public int Idx = 1;
-    public string CardNo = "", SetCode = "", Rarity = "", Illustrator = "", Image = "", RawName = "";
+    /// <summary>CardNo, SetCode, Rarity, Illustrator and RawName are not in the WXCore schema any more (kept for the edit screen until it drops them).</summary>
+    public string CardNo = "", SetCode = "", Rarity = "", Illustrator = "", Image = "", RawName = "", Flavor = "";
+    /// <summary>cards.formats (the card's bits, the same on every print).</summary>
     public long? Formats;
 
     public CardPrint Clone() => (CardPrint)MemberwiseClone();
     public bool SameAs(CardPrint o) =>
         Idx == o.Idx && CardNo == o.CardNo && SetCode == o.SetCode && Rarity == o.Rarity && Illustrator == o.Illustrator
-        && Image == o.Image && RawName == o.RawName && Formats == o.Formats;
+        && Image == o.Image && RawName == o.RawName && Formats == o.Formats && Flavor == o.Flavor;
 }
 
 /// <summary>
@@ -47,6 +61,10 @@ public sealed class Card
     public bool Guard, LifeBurst;
     public string Source = Orica;
     public long Alias;
+    /// <summary>Double-faced cards: Back on the front face, Front on the back face (0 = none).</summary>
+    public long Back, Front;
+    /// <summary>cards.setcode as stored (JSON list of codes, or ""). Not edited yet.</summary>
+    public string SetCode = "";
 
     public CardText Ko = new(), Ja = new();
     public List<CardPrint> Prints = new();
@@ -77,6 +95,7 @@ public sealed class Card
             && Color == o.Color && Level == o.Level && Limit == o.Limit && Power == o.Power && Coin == o.Coin
             && CostEna == o.CostEna && CostOther == o.CostOther && GrowEna == o.GrowEna && GrowOther == o.GrowOther
             && Guard == o.Guard && LifeBurst == o.LifeBurst && Source == o.Source && Alias == o.Alias
+            && Back == o.Back && Front == o.Front && SetCode == o.SetCode
             && Ko.SameAs(o.Ko) && Ja.SameAs(o.Ja)
             && Prints.Count == o.Prints.Count && Prints.Zip(o.Prints).All(p => p.First.SameAs(p.Second))
             && Maker == o.Maker && Tags == o.Tags && Pack == o.Pack && Created == o.Created && Modified == o.Modified;

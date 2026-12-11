@@ -326,6 +326,8 @@ public partial class MainWindow : Window
         try
         {
             var cards = CardDb.ReadAll(currentDb.Path);
+            // 공식 DB를 열면 그 classes 표를 기억한다: 새 팩에 쓰는 클래스·루리그 타입 이름이 공식 ID를 받는다
+            if (cards.Any(c => c.IsOfficial)) CardDb.OfficialClasses = CardDb.ReadClasses(currentDb.Path);
             lists.AddFrom(cards);
             allRows = cards.Select(c => new CardRow(c)).ToList();
         }

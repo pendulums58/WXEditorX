@@ -3,48 +3,84 @@ using Microsoft.Data.Sqlite;
 
 namespace YellowEditorX.Core;
 
-/// <summary>Reads and writes WXCore pack .db files (SQLite with cards, prints, card_meta and texts tables).</summary>
+/// <summary>
+/// Reads and writes WXCore pack .db files (cards, prints, card_meta, texts, strings, classes).
+/// The Card model keeps names (kind, class, timing, ...) as the editor shows them; this class turns them into the
+/// bits and IDs of the WXCore schema and back.
+/// </summary>
 public static class CardDb
 {
-    /// <summary>The same CREATE statements as WixossArchive\build_db.py; a new pack must match it exactly.</summary>
+    /// <summary>The same CREATE statements as WXCore\tools\build_db.py; a new pack must match it exactly.</summary>
     public const string CreateSql = """
     CREATE TABLE cards(
       cid INTEGER PRIMARY KEY,
-      kind TEXT,          -- JSON 목록: ["シグニ","クラフト"]
-      class TEXT,         -- JSON 목록: 시그니 클래스 / 루리그 타입
+      type INTEGER,       -- 종류 비트(TYPE_*): ルリグ1 シグニ2 アーツ4 スペル8 アシストルリグ16 トークン32 ピース64 キー128 レゾナ256 クラフト512 コイン1024 リレー2048
+      class TEXT,         -- JSON [[系統, 種族], ...]: 시그니 클래스(classes 표의 ID, 콜론 없는 클래스는 種族 0)
+      lrig_type TEXT,     -- JSON [ID, ...]: 루리그 타입
       color INTEGER,      -- 비트: 白1 赤2 青4 緑8 黒16, 0=무색, NULL=없음
-      level INTEGER, lim INTEGER, power INTEGER,   -- -1 = ∞
-      cost_ena TEXT,      -- '{R}{C}{C}'
-      cost_other TEXT,    -- JSON: {"coin":2}
-      grow_ena TEXT, grow_other TEXT,
-      limit_cond TEXT,    -- JSON 목록: ["タマ","イオナ"]
+      level INTEGER, lim INTEGER,
+      limit_cost INTEGER, -- 사용 리미트: 시그니를 낼 때 레벨 대신 리미트에 더하는 값. NULL = 레벨
+      power INTEGER,      -- -1 = ∞
+      cost_ena TEXT,      -- '{R}{C}{C}'. 루리그·어시스트 루리그는 그로우 코스트, 나머지는 사용 코스트
+      cost_other TEXT,    -- JSON: {"coin":2}, {"alt":"キー"}
+      limit_cond TEXT,    -- JSON [루리그 타입 ID, ...]
       team TEXT,          -- JSON 목록
-      coin INTEGER,       -- 오픈 시 얻는 코인
+      coin INTEGER,       -- 코인 아이콘: 오픈 시 얻는 코인
       guard INTEGER,      -- 가드 아이콘
       life_burst INTEGER,
-      timing TEXT,        -- JSON 목록: ["メインフェイズ","アタックフェイズ"]
+      timing INTEGER,     -- 사용 타이밍 비트: メインフェイズ1 アタックフェイズ2 スペルカットイン4
+      formats INTEGER,    -- 포맷 비트: キー1 ディーヴァ2. 인쇄본 아이콘의 합
       source TEXT,        -- 'official' | 'orica'
-      alias INTEGER       -- 동명 취급: 이름이 같은 다른 카드의 대표 cid. 0 = 없음(자기가 대표)
+      alias INTEGER,      -- 동명 취급: 이름이 같은 다른 카드의 대표 cid. 0 = 없음(자기가 대표)
+      back INTEGER,       -- 양면 카드의 앞면: 뒷면 cid. 0 = 양면 아님
+      front INTEGER,      -- 양면 카드의 뒷면: 앞면 cid. 0 = 뒷면 아님(덱·에디터 목록에 안 나온다)
+      setcode TEXT        -- JSON [코드, ...]: 「カード名に《X》を含む」 카드군(유프로의 SetCard, tools/setcodes.json). 없으면 NULL
     );
-    CREATE TABLE prints(  -- 인쇄본(일러스트) 목록. 카드 하나에 여러 장, 같은 카드 번호에 여러 장도 가능
+    CREATE TABLE prints(  -- 판본. 카드 하나에 여러 장. 카드 번호·레어도·일러스트레이터는 두지 않는다
       cid INTEGER, idx INTEGER,   -- idx: 1부터. 1 = 기본 일러스트
-      card_no TEXT, set_code TEXT, rarity TEXT,
-      illustrator TEXT, image TEXT, formats INTEGER, raw_name TEXT,
+      image TEXT, flavor TEXT,
       PRIMARY KEY(cid, idx)
     );
     CREATE TABLE card_meta( -- 오리카 제작 정보. 공식 카드는 비어 있음
       cid INTEGER PRIMARY KEY, maker TEXT, tags TEXT, pack TEXT,
       created TEXT, modified TEXT
     );
-    CREATE TABLE texts(
+    CREATE TABLE texts(   -- 본문·LB 텍스트는 strings(능력 줄·LB)를 이어 붙여 보여 준다
       cid INTEGER, lang TEXT, name TEXT, reading TEXT,
-      ability TEXT, life_burst_text TEXT, flavor TEXT,
       PRIMARY KEY(cid, lang)
     );
-    CREATE INDEX prints_no ON prints(card_no);
+    CREATE TABLE strings(  -- 효과 설명 문자열. idx는 고정(스크립트가 aux.Ability/Stringid 번호로 가리킨다)
+      cid INTEGER, lang TEXT, kind INTEGER, idx INTEGER, text TEXT,
+      PRIMARY KEY(cid, lang, kind, idx)
+    );
+    CREATE TABLE classes(  -- 이름 <-> ID. kind 0 系統(콜론 없는 클래스 포함), 1 種族, 2 루리그 타입, 3 카드군(SET_, 코드는 setcodes.json). 공식 1~999, 오리카 1000~
+      kind INTEGER, id INTEGER, const TEXT, ja TEXT, ko TEXT,
+      PRIMARY KEY(kind, id)
+    );
 """;
 
-    static readonly string[] Tables = { "cards", "prints", "card_meta", "texts" };
+    /// <summary>Tables keyed by cid (deleted and rewritten per card). classes is shared by the pack.</summary>
+    static readonly string[] Tables = { "cards", "prints", "card_meta", "texts", "strings" };
+
+    /// <summary>cards.type bits (wx::TYPE_*, build_db.py TYPE_BIT), in the order the editor shows kinds.</summary>
+    public static readonly (string Name, long Bit)[] TypeBits =
+    {
+        ("ルリグ", 1), ("シグニ", 2), ("アーツ", 4), ("スペル", 8), ("アシストルリグ", 16), ("トークン", 32), ("ピース", 64),
+        ("キー", 128), ("レゾナ", 256), ("クラフト", 512), ("コイン", 1024), ("リレー", 2048),
+    };
+    /// <summary>cards.timing bits (build_db.py TIMING_BIT).</summary>
+    public static readonly (string Name, long Bit)[] TimingBits = { ("メインフェイズ", 1), ("アタックフェイズ", 2), ("スペルカットイン", 4) };
+    const long LrigBits = 1 | 16, SigniBit = 2;
+
+    /// <summary>strings.kind (core-design 「효과 설명 문자열」).</summary>
+    public const int StrAbility = 0, StrStr = 1, StrLifeBurst = 2;
+    public const int MaxAbility = 15, MaxStr = 16;
+
+    /// <summary>
+    /// Class names of the official wixoss.db (kind → name → id). Set by the app from Settings so a new pack gives a known
+    /// name its official ID; names not found get a pack ID from 1000 up.
+    /// </summary>
+    public static ClassTable? OfficialClasses;
 
     static SqliteConnection Open(string path, bool write)
     {
@@ -73,17 +109,37 @@ public static class CardDb
         cmd.ExecuteNonQuery();
     }
 
-    /// <summary>True when the file has the four pack tables.</summary>
+    /// <summary>True when the file has the pack tables of the current schema (cards with a type column, strings, classes).</summary>
     public static bool IsPack(string path)
     {
         try
         {
             using var con = Open(path, false);
             using var cmd = con.CreateCommand();
-            cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('cards','prints','card_meta','texts')";
-            return Convert.ToInt64(cmd.ExecuteScalar()) == Tables.Length;
+            cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('cards','prints','card_meta','texts','strings','classes')";
+            if (Convert.ToInt64(cmd.ExecuteScalar()) != Tables.Length + 1) return false;
+            cmd.CommandText = "SELECT count(*) FROM pragma_table_info('cards') WHERE name='type'";
+            return Convert.ToInt64(cmd.ExecuteScalar()) == 1;
         }
         catch { return false; }
+    }
+
+    /// <summary>The classes table of a .db (official or pack).</summary>
+    public static ClassTable ReadClasses(string path)
+    {
+        using var con = Open(path, false);
+        return ReadClasses(con, null);
+    }
+
+    static ClassTable ReadClasses(SqliteConnection con, SqliteTransaction? tr)
+    {
+        var t = new ClassTable();
+        using var cmd = con.CreateCommand();
+        cmd.Transaction = tr;
+        cmd.CommandText = "SELECT kind,id,ja,ko FROM classes";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) t.Add((int)r.GetInt64(0), r.GetInt64(1), S(r, 2).Length > 0 ? S(r, 2) : S(r, 3));
+        return t;
     }
 
     public static List<Card> ReadAll(string path) => Query(path, null);
@@ -108,6 +164,7 @@ public static class CardDb
     static List<Card> Query(string path, long? id)
     {
         using var con = Open(path, false);
+        var classes = ReadClasses(con, null);
         string where = id != null ? " WHERE cid=$id" : "";
         SqliteDataReader Run(string sql)
         {
@@ -118,53 +175,89 @@ public static class CardDb
         }
 
         var cards = new Dictionary<long, Card>();
+        var formats = new Dictionary<long, long?>();
         var order = new List<Card>();
-        using (var r = Run("SELECT cid,kind,class,color,level,lim,power,cost_ena,cost_other,grow_ena,grow_other," +
-                           "limit_cond,team,coin,guard,life_burst,timing,source,alias FROM cards"))
+        using (var r = Run("SELECT cid,type,class,lrig_type,color,level,lim,limit_cost,power,cost_ena,cost_other," +
+                           "limit_cond,team,coin,guard,life_burst,timing,formats,source,alias,back,front,setcode FROM cards"))
             while (r.Read())
             {
+                long type = N(r, 1) ?? 0;
+                bool lrig = (type & LrigBits) != 0, signi = (type & SigniBit) != 0;
                 var c = new Card
                 {
                     Id = r.GetInt64(0),
-                    Kind = List(S(r, 1)), Class = List(S(r, 2)),
-                    Color = N(r, 3), Level = N(r, 4), Limit = N(r, 5), Power = N(r, 6),
-                    CostEna = r.IsDBNull(7) ? null : r.GetString(7), CostOther = S(r, 8),
-                    GrowEna = r.IsDBNull(9) ? null : r.GetString(9), GrowOther = S(r, 10),
-                    LimitCond = List(S(r, 11)), Team = List(S(r, 12)),
+                    Kind = Names(TypeBits, type),
+                    // 루리그는 루리그 타입, 나머지는 시그니 클래스를 Class 칸에(편집 화면과 같다)
+                    Class = lrig ? classes.Names(ClassTable.LrigType, Ids(S(r, 3))) : classes.SigniNames(S(r, 2)),
+                    Color = N(r, 4), Level = N(r, 5),
+                    Limit = signi ? N(r, 7) : N(r, 6),
+                    Power = N(r, 8),
+                    LimitCond = classes.Names(ClassTable.LrigType, Ids(S(r, 11))), Team = List(S(r, 12)),
                     Coin = N(r, 13), Guard = (N(r, 14) ?? 0) != 0, LifeBurst = (N(r, 15) ?? 0) != 0,
-                    Timing = List(S(r, 16)), Source = S(r, 17), Alias = N(r, 18) ?? 0,
+                    Timing = Names(TimingBits, N(r, 16) ?? 0),
+                    Source = S(r, 18), Alias = N(r, 19) ?? 0, Back = N(r, 20) ?? 0, Front = N(r, 21) ?? 0, SetCode = S(r, 22),
                 };
+                // 루리그·어시스트 루리그의 cost_ena는 그로우 코스트
+                string? ena = r.IsDBNull(9) ? null : r.GetString(9);
+                if (lrig) { c.GrowEna = ena; c.GrowOther = S(r, 10); }
+                else { c.CostEna = ena; c.CostOther = S(r, 10); }
+                formats[c.Id] = N(r, 17);
                 cards[c.Id] = c;
                 order.Add(c);
             }
-        using (var r = Run("SELECT cid,lang,name,reading,ability,life_burst_text,flavor FROM texts"))
-            while (r.Read())
-            {
-                if (!cards.TryGetValue(r.GetInt64(0), out var c)) continue;
-                var t = new CardText
-                {
-                    Name = S(r, 2), Reading = S(r, 3),
-                    Ability = NormalizeNewlines(S(r, 4)), LifeBurst = NormalizeNewlines(S(r, 5)), Flavor = NormalizeNewlines(S(r, 6)),
-                };
-                if (S(r, 1) == "ko") c.Ko = t;
-                else if (S(r, 1) == "ja") c.Ja = t;
-            }
-        using (var r = Run("SELECT cid,idx,card_no,set_code,rarity,illustrator,image,formats,raw_name FROM prints"))
+        using (var r = Run("SELECT cid,lang,name,reading FROM texts"))
             while (r.Read())
                 if (cards.TryGetValue(r.GetInt64(0), out var c))
-                    c.Prints.Add(new CardPrint
-                    {
-                        Idx = (int)r.GetInt64(1), CardNo = S(r, 2), SetCode = S(r, 3), Rarity = S(r, 4),
-                        Illustrator = S(r, 5), Image = S(r, 6), Formats = N(r, 7), RawName = S(r, 8),
-                    });
+                {
+                    var t = Text(c, S(r, 1));
+                    if (t != null) { t.Name = S(r, 2); t.Reading = S(r, 3); }
+                }
+        using (var r = Run("SELECT cid,lang,kind,idx,text FROM strings"))
+            while (r.Read())
+                if (cards.TryGetValue(r.GetInt64(0), out var c) && Text(c, S(r, 1)) is { } t)
+                {
+                    int kind = (int)r.GetInt64(2), idx = (int)r.GetInt64(3);
+                    string text = NormalizeNewlines(S(r, 4));
+                    if (kind == StrLifeBurst) t.LifeBurst = t.ReadLifeBurst = text;
+                    else Put(kind == StrAbility ? t.Abilities : t.Strs, idx, text);
+                }
+        using (var r = Run("SELECT cid,idx,image,flavor FROM prints"))
+            while (r.Read())
+                if (cards.TryGetValue(r.GetInt64(0), out var c))
+                    c.Prints.Add(new CardPrint { Idx = (int)r.GetInt64(1), Image = S(r, 2), Flavor = NormalizeNewlines(S(r, 3)), Formats = formats[c.Id] });
         using (var r = Run("SELECT cid,maker,tags,pack,created,modified FROM card_meta"))
             while (r.Read())
                 if (cards.TryGetValue(r.GetInt64(0), out var c))
                 {
                     c.Maker = S(r, 1); c.Tags = S(r, 2); c.Pack = S(r, 3); c.Created = S(r, 4); c.Modified = S(r, 5);
                 }
-        foreach (var c in order) c.Prints.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        foreach (var c in order)
+        {
+            c.Prints.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+            foreach (var t in new[] { c.Ja, c.Ko }) t.Ability = string.Join("\r\n", t.Abilities.Where(a => a.Length > 0));
+            // 플레이버는 판본 1의 것. 화면은 언어별 텍스트 칸에서 편집한다(공식은 ja, 오리카는 ko)
+            if (c.Prints.Count > 0) (c.IsOfficial ? c.Ja : c.Ko).Flavor = c.Prints[0].Flavor;
+        }
         return order;
+    }
+
+    static CardText? Text(Card c, string lang) => lang == "ko" ? c.Ko : lang == "ja" ? c.Ja : null;
+
+    static void Put(List<string> list, int idx, string text)
+    {
+        while (list.Count <= idx) list.Add("");
+        list[idx] = text;
+    }
+
+    static List<string> Names((string Name, long Bit)[] bits, long v) => bits.Where(b => (v & b.Bit) != 0).Select(b => b.Name).ToList();
+    static long Bits((string Name, long Bit)[] bits, IEnumerable<string> names) =>
+        names.Aggregate(0L, (a, n) => a | bits.FirstOrDefault(b => b.Name == n).Bit);
+
+    static List<long> Ids(string json)
+    {
+        if (json.Length == 0) return new();
+        try { return JsonSerializer.Deserialize<List<long>>(json) ?? new(); }
+        catch (JsonException) { return new(); }
     }
 
     static long? N(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
@@ -181,6 +274,9 @@ public static class CardDb
     /// <summary>Same as Python json.dumps(ensure_ascii=False): ["a", "b"].</summary>
     static string Json(List<string> list) =>
         "[" + string.Join(", ", list.Select(s => JsonSerializer.Serialize(s, JsonOut))) + "]";
+    /// <summary>Same as Python json.dumps: [1, 2] / [[1, 2], [3, 0]].</summary>
+    static string Json(IEnumerable<long> ids) => "[" + string.Join(", ", ids) + "]";
+    static string Json(IEnumerable<(long Sys, long Race)> cls) => "[" + string.Join(", ", cls.Select(x => $"[{x.Sys}, {x.Race}]")) + "]";
 
     static object Db(long? v) => v == null ? DBNull.Value : v.Value;
     static object Db(string s) => s.Length == 0 ? DBNull.Value : s;
@@ -189,6 +285,56 @@ public static class CardDb
     public static string NormalizeNewlines(string s) =>
         s.IndexOf('\n') < 0 ? s : s.Replace("\r\n", "\n").Replace("\n", "\r\n");
     static string Stored(string s) => s.Replace("\r\n", "\n");
+
+    const string ModeMarks = "①②③④⑤⑥⑦⑧⑨";
+
+    /// <summary>build_db.py modes_of: from ① ~ ⑨ to the next mark or line break.</summary>
+    public static List<string> Modes(string text)
+    {
+        var list = new List<string>();
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, $"[{ModeMarks}][^{ModeMarks}\n]*"))
+            list.Add(m.Value.Trim());
+        return list;
+    }
+
+    /// <summary>
+    /// build_db.py split_abilities: a line starting with 【…】 (or 《トラップアイコン》) starts a new ability; other lines
+    /// (①②, notes in brackets, blank lines) belong to the one before. 【使用条件】 stays with the body after it.
+    /// </summary>
+    public static List<string> SplitAbilities(string text)
+    {
+        var abilities = new List<string>();
+        bool afterCond = false;
+        foreach (string line in Stored(text).Split('\n'))
+        {
+            string s = line.Trim();
+            if (((s.StartsWith("【") || s.StartsWith("《トラップアイコン》")) && !afterCond) || abilities.Count == 0) abilities.Add(line);
+            else abilities[^1] += "\n" + line;
+            if (s.Length > 0) afterCond = s.StartsWith("【使用条件】");
+        }
+        return abilities.Select(a => a.Trim('\n')).Where(a => a.Trim().Length > 0).ToList();
+    }
+
+    /// <summary>
+    /// The strings rows of one language. A card text left as read keeps its ability rows (and idx); an edited one is split
+    /// again. str is like build_db.py: the modes (①②) of the text and the life burst, then the other strs kept as they were.
+    /// </summary>
+    static List<(int Kind, int Idx, string Text)> StringRows(CardText t)
+    {
+        var rows = new List<(int, int, string)>();
+        bool edited = t.Ability != string.Join("\r\n", t.Abilities.Where(a => a.Length > 0));
+        List<string> abilities = edited ? SplitAbilities(t.Ability) : t.Abilities.Select(Stored).ToList();
+        var strs = t.Strs.Select(Stored).ToList();
+        if (edited || t.LifeBurst != t.ReadLifeBurst)
+            strs = Modes(Stored(t.Ability)).Concat(Modes(Stored(t.LifeBurst)))
+                .Concat(strs.Where(s => s.Length > 0 && ModeMarks.IndexOf(s[0]) < 0)).ToList();
+        for (int i = 0; i < Math.Min(abilities.Count, MaxAbility); i++)
+            if (abilities[i].Length > 0) rows.Add((StrAbility, i, abilities[i]));
+        for (int i = 0; i < Math.Min(strs.Count, MaxStr); i++)
+            if (strs[i].Length > 0) rows.Add((StrStr, i, strs[i]));
+        if (t.LifeBurst.Length > 0) rows.Add((StrLifeBurst, 0, Stored(t.LifeBurst)));
+        return rows;
+    }
 
     /// <summary>Inserts or replaces the cards and deletes the given ids, all in one transaction.</summary>
     public static void Write(string path, IEnumerable<Card> upserts, IEnumerable<long>? deletes = null)
@@ -208,34 +354,95 @@ public static class CardDb
         {
             foreach (var t in Tables) Exec($"DELETE FROM {t} WHERE cid=$id", ("$id", id));
         }
+        // 이 팩의 이름 <-> ID. 없는 이름은 공식 ID, 그것도 없으면 1000부터 새로 받아 classes에 넣는다
+        var classes = ReadClasses(con, tr);
+        long Id(int kind, string name)
+        {
+            if (classes.Id(kind, name) is long id) return id;
+            id = OfficialClasses?.Id(kind, name) ?? classes.NextOricaId(kind);
+            classes.Add(kind, id, name);
+            Exec("INSERT INTO classes VALUES($kind,$id,NULL,$ja,NULL)", ("$kind", kind), ("$id", id), ("$ja", name));
+            return id;
+        }
         foreach (long id in deletes ?? Array.Empty<long>()) Remove(id);
         foreach (var c in cards)
         {
             Remove(c.Id);
-            Exec("INSERT INTO cards VALUES($cid,$kind,$class,$color,$level,$lim,$power,$cost_ena,$cost_other,$grow_ena,$grow_other," +
-                 "$limit_cond,$team,$coin,$guard,$life_burst,$timing,$source,$alias)",
-                ("$cid", c.Id), ("$kind", Json(c.Kind)), ("$class", Json(c.Class)), ("$color", Db(c.Color)),
-                ("$level", Db(c.Level)), ("$lim", Db(c.Limit)), ("$power", Db(c.Power)),
-                ("$cost_ena", (object?)c.CostEna ?? DBNull.Value), ("$cost_other", Db(c.CostOther)),
-                ("$grow_ena", (object?)c.GrowEna ?? DBNull.Value), ("$grow_other", Db(c.GrowOther)),
-                ("$limit_cond", Json(c.LimitCond)), ("$team", Json(c.Team)), ("$coin", Db(c.Coin)),
-                ("$guard", c.Guard ? 1 : 0), ("$life_burst", c.LifeBurst ? 1 : 0), ("$timing", Json(c.Timing)),
-                ("$source", c.Source), ("$alias", c.Alias));
+            long type = Bits(TypeBits, c.Kind);
+            bool lrig = (type & LrigBits) != 0, signi = (type & SigniBit) != 0;
+            string cls = lrig ? "[]" : Json(c.Class.Select(n =>
+            {
+                int colon = n.IndexOf('：');
+                return colon < 0 ? (Id(ClassTable.System, n), 0L) : (Id(ClassTable.System, n[..colon]), Id(ClassTable.Race, n[(colon + 1)..]));
+            }));
+            string lrigType = lrig ? Json(c.Class.Select(n => Id(ClassTable.LrigType, n))) : "[]";
+            long formats = c.Prints.Aggregate(0L, (f, p) => f | (p.Formats ?? 0));
+            Exec("INSERT INTO cards VALUES($cid,$type,$class,$lrig_type,$color,$level,$lim,$limit_cost,$power,$cost_ena,$cost_other," +
+                 "$limit_cond,$team,$coin,$guard,$life_burst,$timing,$formats,$source,$alias,$back,$front,$setcode)",
+                ("$cid", c.Id), ("$type", type), ("$class", cls), ("$lrig_type", lrigType), ("$color", Db(c.Color)),
+                ("$level", Db(c.Level)), ("$lim", Db(signi ? null : c.Limit)), ("$limit_cost", Db(signi ? c.Limit : null)),
+                ("$power", Db(c.Power)),
+                ("$cost_ena", (object?)(lrig ? c.GrowEna : c.CostEna) ?? DBNull.Value), ("$cost_other", Db(lrig ? c.GrowOther : c.CostOther)),
+                ("$limit_cond", Json(c.LimitCond.Select(n => Id(ClassTable.LrigType, n)))), ("$team", Json(c.Team)), ("$coin", Db(c.Coin)),
+                ("$guard", c.Guard ? 1 : 0), ("$life_burst", c.LifeBurst ? 1 : 0), ("$timing", Bits(TimingBits, c.Timing)),
+                ("$formats", formats), ("$source", c.Source), ("$alias", c.Alias), ("$back", c.Back), ("$front", c.Front),
+                ("$setcode", Db(c.SetCode)));
             foreach (var (lang, t) in new[] { ("ja", c.Ja), ("ko", c.Ko) })
             {
                 if (t.IsEmpty) continue;
-                Exec("INSERT INTO texts VALUES($cid,$lang,$name,$reading,$ability,$lb,$flavor)",
-                    ("$cid", c.Id), ("$lang", lang), ("$name", t.Name), ("$reading", Db(t.Reading)),
-                    ("$ability", Stored(t.Ability)), ("$lb", Db(Stored(t.LifeBurst))), ("$flavor", Db(Stored(t.Flavor))));
+                Exec("INSERT INTO texts VALUES($cid,$lang,$name,$reading)",
+                    ("$cid", c.Id), ("$lang", lang), ("$name", t.Name), ("$reading", Db(t.Reading)));
+                foreach (var (kind, idx, text) in StringRows(t))
+                    Exec("INSERT INTO strings VALUES($cid,$lang,$kind,$idx,$text)",
+                        ("$cid", c.Id), ("$lang", lang), ("$kind", kind), ("$idx", idx), ("$text", text));
             }
-            foreach (var p in c.Prints)
-                Exec("INSERT INTO prints VALUES($cid,$idx,$no,$set,$rarity,$ill,$image,$formats,$raw)",
-                    ("$cid", c.Id), ("$idx", p.Idx), ("$no", Db(p.CardNo)), ("$set", Db(p.SetCode)), ("$rarity", Db(p.Rarity)),
-                    ("$ill", Db(p.Illustrator)), ("$image", Db(p.Image)), ("$formats", Db(p.Formats)), ("$raw", Db(p.RawName)));
+            string flavor = Stored((c.IsOfficial ? c.Ja : c.Ko).Flavor);
+            for (int i = 0; i < c.Prints.Count; i++)
+            {
+                var p = c.Prints[i];
+                Exec("INSERT INTO prints VALUES($cid,$idx,$image,$flavor)",
+                    ("$cid", c.Id), ("$idx", p.Idx), ("$image", Db(p.Image)), ("$flavor", Db(i == 0 ? flavor : Stored(p.Flavor))));
+            }
             if (c.HasMeta)
                 Exec("INSERT INTO card_meta VALUES($cid,$maker,$tags,$pack,$created,$modified)",
                     ("$cid", c.Id), ("$maker", c.Maker), ("$tags", c.Tags), ("$pack", c.Pack), ("$created", c.Created), ("$modified", c.Modified));
         }
         tr.Commit();
+    }
+}
+
+/// <summary>classes table: name ↔ ID per kind (0 系統, 1 種族, 2 루리그 타입, 3 카드군).</summary>
+public sealed class ClassTable
+{
+    public const int System = 0, Race = 1, LrigType = 2, SetCode = 3;
+    /// <summary>Official IDs are 1~999; a pack's own names start here.</summary>
+    public const long FirstOricaId = 1000;
+
+    readonly Dictionary<(int, string), long> ids = new();
+    readonly Dictionary<(int, long), string> names = new();
+
+    public void Add(int kind, long id, string name)
+    {
+        ids.TryAdd((kind, name), id);
+        names[(kind, id)] = name;
+    }
+
+    public long? Id(int kind, string name) => ids.TryGetValue((kind, name), out var id) ? id : null;
+    public string Name(int kind, long id) => names.TryGetValue((kind, id), out var n) ? n : id.ToString();
+    public List<string> Names(int kind, IEnumerable<long> list) => list.Select(id => Name(kind, id)).ToList();
+
+    public long NextOricaId(int kind) =>
+        Math.Max(FirstOricaId, names.Keys.Where(k => k.Item1 == kind).Select(k => k.Item2 + 1).DefaultIfEmpty(FirstOricaId).Max());
+
+    /// <summary>cards.class JSON [[系統, 種族], ...] → "系統：種族" (種族 0 = colon-less class).</summary>
+    public List<string> SigniNames(string json)
+    {
+        if (json.Length == 0) return new();
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<List<long>>>(json) ?? new();
+            return list.Where(p => p.Count == 2).Select(p => p[1] == 0 ? Name(System, p[0]) : $"{Name(System, p[0])}：{Name(Race, p[1])}").ToList();
+        }
+        catch (JsonException) { return new(); }
     }
 }
